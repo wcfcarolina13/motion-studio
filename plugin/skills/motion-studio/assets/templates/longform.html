@@ -2392,8 +2392,9 @@ B.capture = (s, g) => {
     });
     // the camera leans a little toward the newest mark (where it sat when it landed), never far enough to lose the window's edge
     const lean = (v, m) => Math.max(-m, Math.min(m, v));
+    const LK = d.lean === false ? 0 : 1;   // "lean": false holds the camera still: on dense terminal text each whole-pixel step of the lean reads as a pop in verify
     const keys = ms.map(q => { const [mx, my, mw, mh] = q.m.box, at = (full - vh) * K.lerp(sr[0], sr[1], K.eio(K.prog(q.T, s.t0 + 0.4, s.t1 - 0.6)));
-      return [q.T, lean((vx + (mx + mw / 2) * vw - W / 2) * 0.3, 80), lean((vy - at + (my + mh / 2) * full - (by + bh / 2)) * 0.3, 50)]; });
+      return [q.T, LK * lean((vx + (mx + mw / 2) * vw - W / 2) * 0.3, 80), LK * lean((vy - at + (my + mh / 2) * full - (by + bh / 2)) * 0.3, 50)]; });
     const dx = K.kf(t, camKeys(s.t0, 0, keys.map(k => [k[0], k[1]]))), dy = K.kf(t, camKeys(s.t0, 0, keys.map(k => [k[0], k[2]])));
     g.__cam = { cx: W / 2 + dx, cy: H / 2 + dy, z: 1 };   // no push: a screenshot's text is pixels, and scaling makes it shimmer
   };
