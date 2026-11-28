@@ -10,7 +10,7 @@ The cel look is a vertical Short (or a long-form film) drawn like a 1940s–50s 
 | shots.json | `"aspect": "portrait"` | 1024x1536 from the model, cropped to 9:16 (references/colab.md). |
 | shots.json | `"cast"` and `"props"` (file level) | The lead, the antagonist and the recurring things look the same in every still and every edit. |
 | shots.json, per shot | `"write_on": ["the price tag"]` | The prompt asks for a clean, empty writing area on that prop (see Blank props). |
-| script.json | `"finish": "cel"` | The print look on every composed frame: softened ink with a pale rim, chroma off register, a slow mottle, bloom, warm lifted blacks, a vignette, grain on twos (references/longform.md, "Finish passes"). |
+| script.json | no `"finish"` (the default) | Sharp frames. The owner chose sharp over the `"cel"` print pass after an A/B on Survive Year 1 (2026-11-28): "I prefer a sharp finish. Higher contrast is better for mobile." `"finish": "cel"` (softened ink with a pale rim, chroma off register, a slow mottle, bloom, warm lifted blacks, a vignette, grain on twos; references/longform.md, "Finish passes") stays available, but use it only when he asks for it. |
 | script.json | `"captions": true, "caption_style": "chunk"` | 1 to 3 words at a time in Nunito Black, yellow with a dark outline, above the YouTube overlay zone. They go on after the finish, so they stay crisp. |
 
 ## Prompt block
@@ -52,7 +52,7 @@ Image models garble writing, and the engine never uses theirs (picture-truth.md 
                      "font": "elite", "lines": ["RENT", {"text": "$950/mo", "at": "nine"}]}]}
 ```
 
-A line may take its own `"ink"` (`{"text": "-$400", "at": "lost", "ink": "#C8402F"}`). With `"pre": "blur"` on the screen (or one line), the writing sits on the prop as a soft blur until its word, then sharpens, so the prop is never empty while it is on screen (owner, 2026-11-28: "blur it before the reveal rather than it being blank").
+A line may take its own `"ink"` (`{"text": "-$400", "at": "lost", "ink": "#C8402F"}`), its own `"size"` (a big figure over a small caption on one cheque) and `"count"` (a total that ticks up on its word; references/longform.md, Panel screen). With `"pre": "blur"` on the screen (or one line), the writing sits on the prop as a soft blur until its word, then sharpens, so the prop is never empty while it is on screen (owner, 2026-11-28: "blur it before the reveal rather than it being blank").
 
 3. **A blank prop only appears on the beat that writes on it.** A prop with `"pre": "blur"` is not blank, so this applies only to screens without it. A blank tag or empty calendar with nothing written on it fails review ("No idle placeholders", review.md). If the number isn't said in that beat, draw the prop without a writing area, or leave it out. On a flipbook panel, give each screen the `"frame"` it is drawn on, so the writing leaves with its drawing, and `"until": {"at": "word"}` when it should go sooner (references/longform.md, Flipbook panels).
 

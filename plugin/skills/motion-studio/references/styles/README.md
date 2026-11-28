@@ -8,7 +8,7 @@ Every style follows the same rules. We reverse-engineer from frames of public vi
 
 | Style | Reference | Turn it on |
 |---|---|---|
-| Old hand-inked cartoon cel | `styles/cel.md` | `"finish": "cel"`, the cel prompt block in codex_stills |
+| Old hand-inked cartoon cel | `styles/cel.md` | the cel prompt block in codex_stills; sharp frames (`"finish": "cel"` only on request) |
 | Engraved paper map with collage pieces | `maps.md` | a `map` segment |
 | Collage house style (tags, marker ink, paint on stills) | `longform.md`, "Collage style" | `"style": "collage"` in script.json |
 | Paper cutouts in toon-lit 3D sets (2.5D) | `set3d.md` | a `set3d` segment |
