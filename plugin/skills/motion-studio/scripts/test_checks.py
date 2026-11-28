@@ -1784,6 +1784,47 @@ class BlankProps(unittest.TestCase):
             with render.Film(film) as f:
                 self.assertIn('"pre" is "blur" or false', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
 
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_screen_line_size_and_count(self):
+        # Survive Year 1 notes, 2026-11-28: a big figure over a small caption on one cheque; a total that ticks up
+        import json, longform, render
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            Image.new("RGB", (1920, 1080), (226, 214, 190)).save(film / "panels" / "yard.png")
+            q1, q2 = [[0.1, 0.1], [0.5, 0.1], [0.5, 0.4], [0.1, 0.4]], [[0.55, 0.5], [0.9, 0.5], [0.9, 0.7], [0.55, 0.7]]
+            segs = [{"id": "p", "type": "panel", "t0": 0, "t1": 4,
+                     "data": {"image": "panels/yard.png", "screen": [
+                         {"quad": q1, "bg": False, "lines": [{"text": "$4,300,000", "t": 0.5, "size": 0.55}, {"text": "in sales", "t": 0.5, "size": 0.18}]},
+                         {"quad": q2, "bg": False, "lines": [{"text": "+$62,179", "t": 1.0, "count": {"from": 0}}]}]}}]
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            def write(): (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 4, "segments": segs}) + ";\n")
+            write()
+            vis = """[...document.querySelectorAll('[data-screen] text')].filter(e => getComputedStyle(e).display !== 'none')
+                     .map(e => [e.textContent, +e.getAttribute('font-size')])"""
+            with render.Film(film) as f:
+                f.seek(0.9)
+                sz = dict(f.page.evaluate(vis))
+                self.assertGreater(sz["$4,300,000"], 2.2 * sz["sales"])          # the figure big, the caption small
+                f.seek(1.2)
+                mid = [t for t, _ in f.page.evaluate(vis) if t.startswith("+$")]
+                self.assertEqual(len(mid), 1)
+                self.assertLess(0, float(mid[0][2:].replace(",", "")), msg=mid)
+                self.assertLess(float(mid[0][2:].replace(",", "")), 62179)       # still counting
+                f.seek(1.65)
+                self.assertIn("+$62,179", [t for t, _ in f.page.evaluate(vis)])  # landed inside the number check's window
+                self.assertFalse(f.page.evaluate("window.STUDIO.warnings || []"))
+                self.assertFalse(f.errors)
+            segs[0]["data"]["screen"][1]["lines"][0]["count"] = {"dur": 1.2}
+            segs[0]["data"]["screen"][0]["lines"][0]["count"] = True
+            segs[0]["data"]["screen"][0]["lines"][1]["count"] = True
+            write()
+            with render.Film(film) as f:
+                w = " ".join(f.page.evaluate("window.STUDIO.warnings || []"))
+                self.assertIn("counts for 1.2 s", w); self.assertIn('"in sales" has "count" but no number', w)
+
     def test_screen_on_one_frame_and_until(self):
         # Survive Year 1 cel, 2026-11-28: writing on drawing 1 stayed up over drawings 2 and 3
         import longform
