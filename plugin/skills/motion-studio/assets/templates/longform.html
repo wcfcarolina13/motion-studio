@@ -1584,6 +1584,14 @@ function panelScreen(sc, g, IW, IH, s, idx = 0) {
   lines.forEach(l => { const pv = l.pre !== undefined ? l.pre : sc.pre;
     if (pv != null && pv !== false && pv !== "blur") (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: screen "pre" is "blur" or false, not ${JSON.stringify(pv)}`); });
   const blurOf = l => (l.pre !== undefined ? l.pre : sc.pre) === "blur";
+  // "weight": "bold" | "heavy" (screen-wide or per line): each glyph also gets a stroke in its own ink, 4% or 6% of the font
+  // size, round-joined. Special Elite has one weight, so this is how it gets bolder; at 4% its counters stay open at phone
+  // size, at 6% small text starts to fill in (owner, Survive Year 1 note #63, 2026-11-28: lettering "a bit too small
+  // and could use a little boldening"; the old marker face was bold but "messy and smashed and fat")
+  const WEIGHT = { regular: 0, bold: 0.04, heavy: 0.06 };
+  const weightOf = l => { const w = l.weight !== undefined ? l.weight : sc.weight;
+    if (w != null && !(w in WEIGHT)) { (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: screen "weight" is "regular", "bold" or "heavy", not ${JSON.stringify(w)}`); return 0; }
+    return WEIGHT[w] || 0; };
   const blurs = {};          // one blur filter per line height: about a quarter of the line's band
   const fidOf = h => { const sd = (h * 0.25).toFixed(1), id = cid + "blur" + sd.replace(".", "_");
     if (!blurs[id]) { const f = K.el("filter", { id, x: "-50%", y: "-150%", width: "200%", height: "400%" }, K.defs);
@@ -1621,13 +1629,14 @@ function panelScreen(sc, g, IW, IH, s, idx = 0) {
         if (cnt.dur > 0.7) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: screen line "${l.text}" counts for ${cnt.dur} s; the number check wants the figure up by 0.7 s after its word`); }
     }
     const t0w = cueT(l, spans[0][0] + 0.3 + i * 0.6), sp = spanOf(t0w), t0 = Math.max(t0w, sp[0]);   // never before its frame
-    const typ = Math.min(0.9, 0.07 * words.length + 0.12), blur = blurOf(l);
+    const typ = Math.min(0.9, 0.07 * words.length + 0.12), blur = blurOf(l), sw = weightOf(l) * fs;
     const lineInk = l.ink || ink;          // per line: a loss in red, a gain in green on the same paper (owner, 2026-11-28)
     const els = words.map((w, k) => {
       const uc = u + ws[k] / 2; u += ws[k] + space * fs / 100;
       const [x, y] = P(uc, vb - fs * 0.35), [a, b, c, d] = J(uc, vb - fs * 0.35);
       const at = { "font-family": font, "font-size": fs, "font-weight": 600, fill: lineInk, "text-anchor": "middle", x: 0, y: fs * 0.35,
                    transform: `matrix(${a.toFixed(5)} ${b.toFixed(5)} ${c.toFixed(5)} ${d.toFixed(5)} ${x.toFixed(2)} ${y.toFixed(2)})` };
+      if (sw > 0) Object.assign(at, { stroke: lineInk, "stroke-width": sw.toFixed(2), "stroke-linejoin": "round", "paint-order": "stroke" });
       const ghost = blur ? K.text(w, Object.assign({}, at, { filter: `url(#${fidOf(lhl)})`, "data-aux": 1 }), grp) : null;
       const el = K.text(w, at, grp);
       return { el, ghost, at: t0 + typ * k / Math.max(words.length, 1), dur: blur ? 0.15 : 0.08, cnt: cnt && cnt.k === k ? cnt : null, word: w };

@@ -1825,6 +1825,37 @@ class BlankProps(unittest.TestCase):
                 w = " ".join(f.page.evaluate("window.STUDIO.warnings || []"))
                 self.assertIn("counts for 1.2 s", w); self.assertIn('"in sales" has "count" but no number', w)
 
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_screen_weight(self):
+        # note #63, 2026-11-28: one-weight Special Elite made bolder with a stroke in its own ink
+        import json, longform, render
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            Image.new("RGB", (1920, 1080), (226, 214, 190)).save(film / "panels" / "yard.png")
+            q = [[0.1, 0.1], [0.5, 0.1], [0.5, 0.4], [0.1, 0.4]]
+            segs = [{"id": "p", "type": "panel", "t0": 0, "t1": 4,
+                     "data": {"image": "panels/yard.png", "screen": {"quad": q, "bg": False, "weight": "bold", "ink": "#2a1710", "pre": "blur",
+                                                                    "lines": [{"text": "RENT", "t": 0.5}, {"text": "$950", "t": 0.5, "weight": "heavy"},
+                                                                              {"text": "due", "t": 0.5, "weight": "regular"}]}}}]
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            def write(): (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 4, "segments": segs}) + ";\n")
+            write()
+            js = """[...document.querySelectorAll('[data-screen] text')].filter(e => e.textContent && !e.hasAttribute('data-aux'))
+                    .map(e => [e.textContent, +(e.getAttribute('stroke-width') || 0) / +e.getAttribute('font-size'), e.getAttribute('stroke')])"""
+            with render.Film(film) as f:
+                f.seek(1.0)
+                got = {t: (round(k, 3), c) for t, k, c in f.page.evaluate(js)}
+                self.assertEqual(got, {"RENT": (0.04, "#2a1710"), "$950": (0.06, "#2a1710"), "due": (0, None)})
+                self.assertEqual(f.page.evaluate("[...document.querySelectorAll('[data-screen] text[data-aux]')].filter(e => e.getAttribute('stroke-width')).length"), 2)
+                self.assertFalse(f.page.evaluate("window.STUDIO.warnings || []"))
+            segs[0]["data"]["screen"]["weight"] = "black"
+            write()
+            with render.Film(film) as f:
+                self.assertIn('"weight" is "regular", "bold" or "heavy"', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
+
     def test_screen_on_one_frame_and_until(self):
         # Survive Year 1 cel, 2026-11-28: writing on drawing 1 stayed up over drawings 2 and 3
         import longform
