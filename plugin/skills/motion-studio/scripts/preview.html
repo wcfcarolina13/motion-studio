@@ -131,7 +131,7 @@ const NS = "http://www.w3.org/2000/svg";
 const FPS = 30;
 let info, W = null, DUR = 1, S = null, t = 0, playing = false, speed = 1, loop = false, muted = false;
 let lastMtime = 0, clockStart = 0, tStart = 0, notes = [], lastNotes = "", scale = 1, region = null;
-let selected = null, showRings = true, hideDone = false;
+let selected = null, picked = new Set(), showRings = true, hideDone = false;
 const hidden = new Set(JSON.parse(localStorage.getItem("ms-hidden-notes") || "[]"));   // per-browser, never written to notes.json
 const saveHidden = () => { try { localStorage.setItem("ms-hidden-notes", JSON.stringify([...hidden])); } catch (e) {} };
 const audio = new Audio();
@@ -285,7 +285,24 @@ function drawTimeline() {
 }
 function drawPlayhead() { if (playhead) { const x = t2x(t); playhead.setAttribute("x1", x); playhead.setAttribute("x2", x); } }
 let dragging = false;
-$("timeline").addEventListener("pointerdown", e => { dragging = true; pause(); seek(x2t(e.clientX - $("timeline").getBoundingClientRect().left)); });
+// a click on a note's marker (the row under the bars) goes to that note and opens it, with any notes on the same spot
+// (owner, 2026-11-28); anywhere else on the timeline scrubs as before
+function markerHits(px, py, touch) {
+  if (py < 70) return [];
+  const tol = touch ? 14 : 8;
+  return notes.filter(n => !hidden.has(n.id) && !(hideDone && n.status === "done") && Math.abs(t2x(n.t) - px) <= tol)
+              .sort((a, b) => Math.abs(t2x(a.t) - px) - Math.abs(t2x(b.t) - px));
+}
+function openNotes(hit) {
+  pause(); picked = new Set(hit.map(n => n.id)); selected = hit[0].id; seek(hit[0].t);
+  renderNotes(); drawRing();
+  const el = $("notes").querySelector(`.note[data-id="${hit[0].id}"]`);
+  if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+$("timeline").addEventListener("pointerdown", e => {
+  const r = $("timeline").getBoundingClientRect(), hit = markerHits(e.clientX - r.left, e.clientY - r.top, e.pointerType === "touch");
+  if (hit.length) { openNotes(hit); return; }
+  dragging = true; pause(); seek(x2t(e.clientX - r.left)); });
 window.addEventListener("pointermove", e => { if (dragging) seek(x2t(e.clientX - $("timeline").getBoundingClientRect().left)); });
 window.addEventListener("pointerup", () => { dragging = false; });
 
@@ -302,7 +319,8 @@ function renderNotes() {
   const box = $("notes"); box.innerHTML = "";
   [...notes].sort((a, b) => a.t - b.t).filter(n => !(hideDone && n.status === "done")).forEach(n => {
     const d = document.createElement("div");
-    d.className = "note" + (n.status === "done" ? " done" : "") + (selected === n.id ? " sel" : "") + (hidden.has(n.id) ? " off" : "");
+    d.className = "note" + (n.status === "done" ? " done" : "") + (selected === n.id || picked.has(n.id) ? " sel" : "") + (hidden.has(n.id) ? " off" : "");
+    d.dataset.id = n.id;
     d.innerHTML = `<div class="meta">#${n.id} · ${n.take ? n.take.label + " · " : ""}${fmt(n.t)}${n.where ? " · " + n.where : ""}</div><div></div>` + (n.reply ? `<div class="reply"></div>` : "");
     d.children[1].textContent = n.text; if (n.reply) d.children[2].textContent = "↳ " + n.reply;
     if (n.status === "open" && n.ack) { const r = document.createElement("div"); r.className = "reply prog"; r.textContent = "seen · " + n.ack.text; d.insertBefore(r, d.children[2] || null); }
@@ -312,7 +330,7 @@ function renderNotes() {
       im.onclick = ev => { ev.stopPropagation(); window.open(im.src, "_blank"); }; d.appendChild(im); }
     else if (n.still_error) { const e = document.createElement("div"); e.className = "pending"; e.textContent = "no still: " + n.still_error; d.appendChild(e); }
     else if (n.status === "open") { const e = document.createElement("div"); e.className = "pending"; e.textContent = "saving the frame…"; d.appendChild(e); }
-    d.onclick = () => { pause(); selected = selected === n.id ? null : n.id; if (selected) { hidden.delete(n.id); saveHidden(); seek(n.t); } renderNotes(); drawRing(); };
+    d.onclick = () => { pause(); picked.clear(); selected = selected === n.id ? null : n.id; if (selected) { hidden.delete(n.id); saveHidden(); seek(n.t); } renderNotes(); drawRing(); };
     const eye = document.createElement("button"); eye.className = "eye"; eye.textContent = hidden.has(n.id) ? "◌" : "👁";
     eye.title = hidden.has(n.id) ? "show this note's circle and marker" : "hide this note's circle and marker";
     eye.onclick = ev => { ev.stopPropagation(); hidden.has(n.id) ? hidden.delete(n.id) : hidden.add(n.id); saveHidden(); renderNotes(); drawRing(); };
@@ -361,7 +379,7 @@ function drawRing() {
   // a note's circle shows only while the playhead is within half a second of it; leaving that window drops the selection
   const near = n => Math.abs(n.t - t) <= 0.5;
   if (selected !== null && !notes.some(n => n.id === selected && near(n))) {
-    selected = null; document.querySelectorAll(".note.sel").forEach(e => e.classList.remove("sel"));
+    selected = null; picked.clear(); document.querySelectorAll(".note.sel").forEach(e => e.classList.remove("sel"));
   }
   notes.forEach(n => {
     if (!n.region || hidden.has(n.id) || (hideDone && n.status === "done")) return;
@@ -553,7 +571,7 @@ $("loop").onclick = () => { loop = !loop; $("loop").classList.toggle("on", loop)
 $("mute").onclick = () => { muted = !muted; audio.muted = muted; $("mute").textContent = muted ? "muted" : "sound on"; $("mute").classList.toggle("on", muted); };
 window.addEventListener("keydown", e => {
   if (e.target.tagName === "TEXTAREA") { if (e.key === "Escape") discardDraft(); return; }
-  if (e.key === "Escape") { selected = null; discardDraft(); renderNotes(); return; }
+  if (e.key === "Escape") { selected = null; picked.clear(); discardDraft(); renderNotes(); return; }
   const step = e.shiftKey ? (beat() || 0.5) : 1 / FPS;
   if (e.code === "Space") { e.preventDefault(); playing ? pause() : play(); }
   else if (e.key === "t" || e.key === "T") { if (rev.groups.length) toggleTakes(!$("takes").classList.contains("show")); }

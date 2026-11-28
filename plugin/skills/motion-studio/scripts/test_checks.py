@@ -2797,6 +2797,42 @@ class ReviewDashboard(unittest.TestCase):
             self.assertTrue(review_state.sections(film)[0].get("stale"))
 
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_note_marker_click_goes_there_and_opens_it(self):
+        # owner, 2026-11-28: "clicking on tagged moments in the timeline should take you to that point in the timeline
+        # + open the associated comment(s)"
+        import json, threading, preview
+        from http.server import ThreadingHTTPServer
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as d:
+            film = self.film(d)
+            (film / "notes.json").write_text(json.dumps({"notes": [
+                {"id": 1, "t": 1.0, "text": "one", "status": "open"}, {"id": 2, "t": 1.01, "text": "same spot", "status": "open"},
+                {"id": 3, "t": 3.2, "text": "later", "status": "open"}]}))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), preview.make_handler(film, None))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            with sync_playwright() as p:
+                b = p.chromium.launch(executable_path=os.environ["MS_CHROMIUM"])
+                for vp in ({"width": 1280, "height": 800}, {"width": 390, "height": 844}):
+                    pg = b.new_page(viewport=vp, has_touch=vp["width"] < 800)
+                    pg.goto(url); pg.wait_for_selector(".note")
+                    box = pg.locator("#timeline").bounding_box()
+                    x = box["x"] + box["width"] * 3.2 / 4.0
+                    pg.mouse.click(x + 4, box["y"] + 80)                    # beside the marker, in its row
+                    self.assertAlmostEqual(pg.evaluate("t"), 3.2, places=3)
+                    self.assertEqual(pg.eval_on_selector_all(".note.sel", "es => es.map(e => +e.dataset.id)"), [3])
+                    self.assertTrue(pg.locator('.note[data-id="3"]').is_visible())
+                    pg.mouse.click(box["x"] + box["width"] * 1.0 / 4.0, box["y"] + 90)   # two notes on one spot: both open
+                    self.assertAlmostEqual(pg.evaluate("t"), 1.0, places=3)
+                    self.assertEqual(sorted(pg.eval_on_selector_all(".note.sel", "es => es.map(e => +e.dataset.id)")), [1, 2])
+                    pg.mouse.click(box["x"] + box["width"] * 0.6, box["y"] + 20)        # the bars still scrub
+                    self.assertAlmostEqual(pg.evaluate("t"), 2.4, delta=0.05)
+                    pg.wait_for_function("document.querySelectorAll('.note.sel').length === 0", timeout=3000)   # and leaving lets go
+                    pg.close()
+                b.close()
+            srv.shutdown()
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_dashboard_clicks_and_lan_key(self):
         import json, threading, urllib.request, urllib.error, preview
         from http.server import ThreadingHTTPServer
