@@ -288,6 +288,35 @@ class CutawayAndCallouts(unittest.TestCase):
                 self.assertIn('a cutaway has no "camera"', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
 
 
+class ChartLeadIn(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_chart_slides_in_while_it_waits_for_its_first_line(self):
+        # Survive Year 1 v38b, 2026-11-29: an empty chart held 3.8 s before its first line and failed final's motion check
+        import json, longform, render
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            def cam_x(first, **extra):
+                seg = {"id": "c", "type": "chart", "t0": 0, "t1": 8, "data": dict({"x": {"ticks": [1, 2, 3]}, "y": {"format": "money"},
+                       "series": [{"label": "People", "points": [[1, 0], [2, 5000], [3, 9000]], "t": first}]}, **extra)}
+                (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": [seg]}) + ";\n")
+                xs = []
+                with render.Film(film) as f:
+                    for t in (0.5, 2.0, first, first + 1):
+                        f.seek(t); xs.append(f.page.evaluate("(() => { const m = document.querySelector('#scenes > [data-seg=c]').getCTM(); return m.e; })()"))
+                    self.assertFalse(f.errors)
+                return xs
+            still = cam_x(3.8, lead_pan=False)                                # the slow push alone
+            pan = [p - q for p, q in zip(cam_x(3.8), still)]
+            self.assertGreater(pan[0] - pan[1], 15); self.assertGreater(pan[1] - pan[2], 15)   # sliding left into place
+            self.assertLess(abs(pan[2]), 0.5); self.assertLess(abs(pan[3]), 0.5)              # landed as the line starts
+            self.assertAlmostEqual(pan[0], 16 * 3.3, delta=4)                                 # 16 px/s at 1080 lines
+            early = [p - q for p, q in zip(cam_x(1.5), cam_x(1.5, lead_pan=False))]           # a line within 2 s: no slide
+            self.assertLess(max(map(abs, early)), 0.5)
+
+
 class PanelMotion(unittest.TestCase):
     def test_flags_only_quiet_panels(self):
         import longform
