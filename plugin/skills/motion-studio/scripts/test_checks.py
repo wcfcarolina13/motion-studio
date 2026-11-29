@@ -247,6 +247,47 @@ class PartialRender(unittest.TestCase):
                 else: os.environ["MS_FRAME_FORMAT"] = old
 
 
+class CutawayAndCallouts(unittest.TestCase):
+    def test_callout_landings_are_allowed_hits(self):
+        # Survive Year 1 v41a, 2026-11-29: a stat callout with a point leader landing on "haulers" was final's last pop
+        import longform
+        segs = [{"id": "v41a", "type": "panel", "t0": 730, "t1": 736, "data": {"callouts": [{"kind": "stat", "t": 733.58, "point": [0.4, 0.5]}, {"kind": "note"}]}},
+                {"id": "m", "type": "map", "t0": 736, "t1": 740, "data": {"callouts": [{"t": 737}]}}]
+        self.assertEqual([(round(a, 2), round(b, 2)) for a, b in longform.callout_hits(segs)], [(733.48, 734.68)])
+        self.assertTrue(any(a <= 22005 / 30 <= b for a, b in longform.callout_hits(segs)))
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_cutaway_drifts_like_a_stat(self):
+        # Survive Year 1 an02, 2026-11-29: a cutaway held still and failed final's motion check; "camera" did nothing
+        import json, longform, render
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            seg = {"id": "an02", "type": "cutaway", "t0": 0, "t1": 8, "data": {"subject": "unit", "person": "man", "parts": [
+                {"label": "Waste tank", "rect": [0.05, 0, 1.0, 0.5], "t": 2.0}, {"label": "Vent pipe", "rect": [0.9, 0.5, 0.08, 1.7], "t": 4.0}]}}
+            tl = {"duration": 8, "stat_drift": True, "sizes": {"unit": {"h": 2.3, "w": 1.1, "d": 1.2}, "man": {"h": 1.78}}, "segments": [seg]}
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            def write(): (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl) + ";\n")
+            top = """(() => { const g = document.querySelector('#scenes > [data-seg=an02]'), st = document.getElementById('stage').getBoundingClientRect();
+                       return g.getBoundingClientRect().top - st.top; })()"""
+            write()
+            with render.Film(film) as f:
+                f.seek(1.0); a = f.page.evaluate(top)
+                f.seek(7.8); b = f.page.evaluate(top)
+                self.assertGreater(a - b, 60)                 # it rises, about 14 px/s
+                self.assertGreater(b, 50)                     # and stays below the top margin
+                self.assertFalse(f.page.evaluate("window.STUDIO.warnings || []"))
+                self.assertFalse(f.errors)
+            seg["data"]["drift"] = False; seg["data"]["camera"] = "slow-push"
+            write()
+            with render.Film(film) as f:
+                tf = "document.querySelector('#scenes > [data-seg=an02]').getAttribute('transform')"
+                f.seek(1.0); a = f.page.evaluate(tf)
+                f.seek(7.8); self.assertEqual(f.page.evaluate(tf), a)      # no camera move at all
+                self.assertIn('a cutaway has no "camera"', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
+
+
 class PanelMotion(unittest.TestCase):
     def test_flags_only_quiet_panels(self):
         import longform
