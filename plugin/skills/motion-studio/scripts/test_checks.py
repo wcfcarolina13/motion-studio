@@ -1,5 +1,6 @@
 """Tests for motioncheck.py, overlapcheck.py and readcheck.py: python3 -m unittest test_checks (from scripts/). Needs ffmpeg."""
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -245,6 +246,91 @@ class PartialRender(unittest.TestCase):
             finally:
                 if old is None: os.environ.pop("MS_FRAME_FORMAT", None)
                 else: os.environ["MS_FRAME_FORMAT"] = old
+
+
+class RenderWhatChanged(unittest.TestCase):
+    # owner, 2026-11-29: "just render what it needs to render whenever it needs to iterate vs. re-rendering the entire
+    # thing for an hour each time"
+    TL = {"duration": 12.0, "segments": [
+        {"id": "a", "type": "statement", "t0": 0.0, "t1": 3.0, "data": {"text": "One"}, "counter": {"value": "−$100", "label": "Cash"}},
+        {"id": "b", "type": "statement", "t0": 3.0, "t1": 6.0, "data": {"text": "Two"}, "tracker": {"value": 1, "label": "Lawns"}},
+        {"id": "c", "type": "chart", "t0": 6.0, "t1": 9.0, "data": {"x": {"ticks": [1, 2]}, "series": [{"label": "A", "points": [[1, 1], [2, 2]]}]},
+         "counter": {"value": "−$50"}},
+        {"id": "d", "type": "statement", "t0": 9.0, "t1": 12.0, "data": {"text": "Four"}, "counter": {"value": "$10"}}]}
+
+    def _finished(self, d, tl):
+        import longform
+        film, parts = Path(d), Path(d, "out", "parts")
+        parts.mkdir(parents=True)
+        ranges = longform.part_ranges(tl, int(tl["duration"] * 30))
+        for i0, i1 in ranges:
+            (parts / f"p{i0:07d}-{i1:07d}.mp4").write_bytes(b"v")
+        longform.write_manifest(film, tl, parts, 1.0)
+        return film, parts
+
+    def test_plan_redoes_the_changed_segments_and_what_carries(self):
+        import copy, longform
+        with tempfile.TemporaryDirectory() as d:
+            film, parts = self._finished(d, self.TL)
+            plan = lambda tl: longform.plan_changes(film, tl, parts, 1.0, probe=False)
+            new = copy.deepcopy(self.TL); new["segments"][1]["data"]["text"] = "Two!"
+            self.assertEqual(plan(new), ({"b": "its entry changed"}, []))
+            new = copy.deepcopy(self.TL); new["segments"][0]["counter"]["value"] = "−$90"
+            self.assertEqual(sorted(plan(new)[0]), ["a", "b", "c"])          # the card shows on b, and c counts from it
+            new = copy.deepcopy(self.TL); new["segments"][2]["t1"] = new["segments"][3]["t0"] = 9.5
+            self.assertEqual(sorted(plan(new)[0]), ["c", "d"])               # from the first segment that moved
+            new = copy.deepcopy(self.TL); new["cues"] = [{"seg": "d", "at": "x", "t": 10.0}]
+            self.assertEqual(sorted(plan(new)[0]), ["d"])
+            new = copy.deepcopy(self.TL); new["palette"] = {"INK": "#000000"}
+            self.assertEqual(plan(new), (None, ["film-wide setting changed: palette"]))   # without probing, a whole render
+            self.assertEqual(longform.plan_changes(film, self.TL, parts, 0.5)[1][0][:22], "render settings change")
+
+    def test_comments_are_not_engine_changes(self):
+        import longform
+        a = "def f(x):\n    \"\"\"doc\"\"\"\n    # note\n    return x + 1\n"
+        self.assertEqual(longform._code_shape(a), longform._code_shape("def f(x):\n    return x + 1\n"))
+        self.assertNotEqual(longform._code_shape(a), longform._code_shape("def f(x):\n    return x + 2\n"))
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_render_redoes_only_what_changed(self):
+        import argparse, copy, longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            def write(tl): (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl) + ";\n")
+            write(self.TL)
+            (film / "script.json").write_text(json.dumps({"segments": []}))
+            args = lambda **k: argparse.Namespace(**dict(dict(film=str(film), scale=0.25, only=None, seg_from=None, seg_to=None, fresh=False,
+                                                              plan=False, skip_gate=True, allow_spread=True, workers=2, retries=0), **k))
+            def go(**k):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    longform.cmd_render(args(**k))
+                return buf.getvalue()
+            go()
+            parts = film / "out" / "parts"
+            kept = {p.name: p.stat().st_mtime_ns for p in parts.glob("p*.mp4")}
+            # a comment in the page code: drawn again frame by frame, nothing differs, nothing is redone
+            html = (film / "film.html").read_text()
+            (film / "film.html").write_text(html.replace("<script>", "<script>\n// a note", 1))
+            out = go()
+            self.assertIn("0 of 4 segment(s) changed", out)
+            # a page change that shows only on the chart: only c (and d's head) is redone
+            (film / "film.html").write_text(html.replace("B.chart = (s, g) => {", "B.chart = (s, g) => { s.data.title = 'Changed';", 1))
+            out = go(plan=True)
+            self.assertIn("1 of 4 segment(s) changed", out); self.assertIn("c: draws differently", out)
+            out = go()
+            now = {p.name: p.stat().st_mtime_ns for p in parts.glob("p*.mp4")}
+            redone = sorted(k for k in now if now[k] != kept.get(k))
+            self.assertTrue(redone and all(180 <= int(k[1:8]) < 288 for k in redone), redone)    # c's parts and d's head
+            self.assertTrue((film / "out" / "silent.mp4").exists())
+            # a re-timed tail: from the first segment that moved
+            tl = copy.deepcopy(self.TL); tl["segments"][3]["t1"] = tl["duration"] = 12.5
+            write(tl)
+            out = go(plan=True)
+            self.assertIn("d: timing moved from d on", out); self.assertIn("1 of 4", out)
 
 
 class CutawayAndCallouts(unittest.TestCase):

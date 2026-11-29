@@ -1770,13 +1770,203 @@ def partial_problems(film, tl, parts, only, scale, ranges):
     if probs:
         raise SystemExit("render --only stopped: the rest of the film may not match the last render, so a splice would "
                          "mix two versions. Render the whole film instead (or fix these):\n  " + "\n  ".join(probs[:12]))
+    return dirty_frames(tl, only, ranges), [sg["id"] for sg in tl["segments"] if sg["id"] in only]
+
+
+def _code_shape(src):
+    """Python source as what it does: the syntax tree without comments or docstrings, so an edit to a comment or a
+    docstring in the render path doesn't count as an engine change (each one forced a whole render, 2026-11-29)."""
+    import ast
+    import textwrap
+    tree = ast.parse(textwrap.dedent(src))
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            node.body = body[1:] or [ast.Pass()]
+    return ast.dump(tree, annotate_fields=False)
+
+
+CARRY = ("counter", "tag", "tracker")      # HUD cards a segment sets and later segments keep showing
+PROBE_STEP = 0.5                           # s between probe frames when page code changed (plus each word cue)
+PROBE_TOL = 2.0                            # levels: a 9x8 block of a probe frame differing more than this has changed
+
+
+def _carried_by(segs, i, key):
+    """Segments after i that still show what segment i set for key: up to and including the next segment that sets it
+    (that one counts from the value i left)."""
+    out = []
+    for sg in segs[i + 1:]:
+        out.append(sg["id"])
+        if key in sg:
+            break
+    return out
+
+
+def plan_changes(film, tl, parts, scale, probe=True, log=print):
+    """What a render must redo against the last finished one (out/parts/manifest.json), segment by segment:
+    ({segment id: why}, [reasons only a whole render fixes]). A segment is redone when its own entry, word cues or the
+    files it names changed; when a HUD card it shows was set or changed earlier (counter, tag, tracker, a cash tally, a
+    stat card with the same title); and from the first segment whose timing moved to the end (a re-voice or a line edit
+    moves every frame after it). A change no segment owns (the page's code, the engine's page files, a film-wide timeline
+    setting, a font) is found frame by frame: every other segment is drawn with the new code at a probe frame every
+    PROBE_STEP s and at each word cue, and compared with the last render's own frames; the segments that differ are
+    redone. Only new render settings or a change to the render path itself (render.py, finish.py, the encoder) need a
+    whole render."""
+    mf = parts / "manifest.json"
+    if not mf.exists():
+        return None, ["no finished render to keep frames from (out/parts/manifest.json)"]
+    old = json.loads(mf.read_text())
+    full = []
+    if old.get("scale") != scale or old.get("fps") != FPS:
+        full.append(f"render settings changed (scale {old.get('scale')} -> {scale})")
+    if old.get("engine") != engine_stamp():
+        full.append("the render path changed (render.py, finish.py or the encoder), so every frame may differ")
+    if full:
+        return None, full
+    ot, segs = old["timeline"], tl["segments"]
+    ids = [s["id"] for s in segs]
+    why = {}
+    def mark(sid, r):
+        why.setdefault(sid, r)
+    # timing: everything from the first segment that moved
+    ok_t = [(s["id"], round(s["t0"], 4), round(s["t1"], 4)) for s in ot["segments"]]
+    nw_t = [(s["id"], round(s["t0"], 4), round(s["t1"], 4)) for s in segs]
+    if ok_t != nw_t or ot["duration"] != tl["duration"]:
+        k = next((i for i, (x, y) in enumerate(zip(ok_t, nw_t)) if x != y), min(len(ok_t), len(nw_t)))
+        k = min(k, len(segs) - 1)
+        for sid in ids[k:]:
+            mark(sid, f"timing moved from {ids[k]} on")
+    osegs = {s["id"]: s for s in ot["segments"]}
+    for i, sn in enumerate(segs):
+        so = osegs.get(sn["id"])
+        if so is None or so == sn:
+            continue
+        mark(sn["id"], "its entry changed")
+        for key in CARRY:
+            if so.get(key, "unset") != sn.get(key, "unset"):
+                for sid in _carried_by(segs, i, key):
+                    mark(sid, f"shows the {key} {sn['id']} sets")
+        cash = lambda s: [it for it in ((s.get("tally") or {}).get("items") or []) if isinstance(it, dict) and it.get("cash")]
+        if cash(so) != cash(sn):
+            for sid in _carried_by(segs, i, "counter"):
+                mark(sid, f"shows the counter {sn['id']}'s cash tally moves")
+        if so.get("statcard") != sn.get("statcard"):
+            title = str((sn.get("statcard") or so.get("statcard") or {}).get("title", "")).lower()
+            for sg in segs[i + 1:]:
+                if str((sg.get("statcard") or {}).get("title", "")).lower() == title:
+                    mark(sg["id"], f"its stat card counts from {sn['id']}'s")
+    by = lambda t: {sid: [c for c in t.get("cues", []) if c.get("seg") == sid] for sid in ids}
+    oc, nc = by(ot), by(tl)
+    for sid in ids:
+        if oc.get(sid) != nc.get(sid):
+            mark(sid, "its word cues changed")
+    # files: a segment that names a changed file redoes; a changed file no segment names is a change to the whole page
+    code, files = _code_and_files(film)
+    glob = [f"page code changed: {k}" for k in sorted(set(code) | set(old["code"])) if code.get(k) != old["code"].get(k)]
+    maps = [s["id"] for s in segs if s["type"] == "map"]
+    for k in sorted(set(files) | set(old["files"])):
+        if files.get(k) == old["files"].get(k):
+            continue
+        users = [s["id"] for s in segs if k in json.dumps(s) or (k.startswith(CLIP_DIR + "/") and k.rsplit("/", 1)[0] in json.dumps(s))]
+        if k.split("/", 1)[0] == "maps" and maps:
+            users = maps
+        for sid in users:
+            mark(sid, f"{k} changed")
+        if not users:
+            glob.append(f"{k} changed")
+    if maps and any(ot.get(x) != tl.get(x) for x in ("map", "map_drift")):
+        for sid in maps:
+            mark(sid, "the map changed")
+    rest = lambda t: {k: v for k, v in t.items() if k not in ("segments", "cues", "script_sha", "map", "map_drift")}
+    glob += [f"film-wide setting changed: {k}" for k in sorted(set(rest(ot)) | set(rest(tl))) if rest(ot).get(k) != rest(tl).get(k)]
+    # a map run shares one camera: one map segment redone means the run redone
+    for sid in list(why):
+        if sid in maps:
+            for m in maps:
+                mark(m, f"in the map run with {sid}")
+    if glob:
+        cand = [s for s in segs if s["id"] not in why]
+        if not probe:
+            return None, glob
+        if cand:
+            log(f"render: {len(glob)} change(s) no segment owns ({'; '.join(glob[:3])}); comparing {len(cand)} segment(s) "
+                "with the last render frame by frame")
+            for sid, (t, dv) in probe_segments(film, tl, parts, cand, scale).items():
+                mark(sid, f"draws differently with the change ({dv:.0f} levels at {t:.1f} s)")
+    return why, []
+
+
+def probe_segments(film, tl, parts, cand, scale):
+    """{segment id: (t, difference)} for candidate segments whose new frames differ from the last render's: a frame every
+    PROBE_STEP s and 0.1 s and 0.4 s after each word cue, drawn with the page as it is now and encoded the way a render
+    encodes, against the same frames decoded from the kept lossless parts, compared in 8x8 blocks at 480x270."""
+    import numpy as np
+    import popdiag
+    import render
+    n = math.ceil(tl["duration"] * FPS)
+    ranges = part_ranges(tl, n)
+    want, segs = {}, tl["segments"]
+    ids = [x["id"] for x in cand]
+    for s in cand:
+        ts = set(frange(s["t0"] + 0.05, s["t1"], PROBE_STEP))
+        ts |= {c["t"] + d for c in tl.get("cues", []) if c.get("seg") == s["id"] for d in (0.1, 0.4)}
+        k = segs.index(s)
+        for t in ts:
+            i = _frame(t)
+            if not _frame(s["t0"]) <= i < min(n, _frame(s["t1"])):
+                continue
+            # a segment's first HEAD seconds also carry the outgoing wipe of the one before, and are redone with it
+            want[i] = (s["id"], segs[k - 1]["id"] if k and t < s["t0"] + HEAD else None)
+    if not want:
+        return {}
+    frames = sorted(want)
+    W_, H_ = 480, 270
+    tmp = parts / "probe.mp4"
+    with render.Film(film, video=True) as f:
+        enc = subprocess.Popen(encoder_cmd(tmp, None, None, scale), stdin=subprocess.PIPE)
+        f.frame(max(frames[0] - 1, 0) / FPS, FPS)     # a fresh page's first frame can differ (see _render_chunk)
+        for i in frames:
+            enc.stdin.write(f.frame(i / FPS, FPS)[0])
+        enc.stdin.close()
+        if enc.wait() != 0:
+            raise SystemExit("render: the probe encode failed")
+    new = popdiag.video_frames(tmp, range(len(frames)), W_, H_)
+    tmp.unlink(missing_ok=True)
+    old = {}
+    for i0, i1 in ranges:
+        ks = [i for i in frames if i0 <= i < i1]
+        if ks:
+            got = popdiag.video_frames(parts / f"p{i0:07d}-{i1:07d}.mp4", [k - i0 for k in ks], W_, H_)
+            old.update({i0 + k: v for k, v in got.items()})
+    out, heads = {}, []
+    for j, i in enumerate(frames):
+        a, b = new[j].astype(np.int16), old[i].astype(np.int16)
+        dv = float(np.abs(a - b).mean(axis=2).reshape(H_ // 9, 9, W_ // 8, 8).mean(axis=(1, 3)).max())     # 9x8 px blocks
+        if dv <= PROBE_TOL:
+            continue
+        sid, prev = want[i]
+        if prev:
+            heads.append((sid, prev, i / FPS, dv))
+        elif sid not in out:
+            out[sid] = (i / FPS, dv)
+    # a difference in a head only is the segment's own, unless the one before is redone anyway (its wipe redraws it)
+    for sid, prev, t, dv in heads:
+        if sid not in out and prev in ids and prev not in out:
+            out[sid] = (t, dv)
+    return out
+
+
+def dirty_frames(tl, only, ranges):
+    """The parts a render of these segments redoes: each one's frames (the last one owns the tail) and the next
+    segment's first HEAD seconds, which carry its outgoing wipe."""
     segs, dirty = tl["segments"], []
     for i, sg in enumerate(segs):
-        if sg["id"] in only:      # the last segment owns the tail after its last word (a map holds to the end)
+        if sg["id"] in only:
             dirty.append((_frame(sg["t0"]), _frame(tl["duration"] if i == len(segs) - 1 else sg["t1"])))
-            if i + 1 < len(segs):         # the next scene's first moments carry this one's outgoing wipe
+            if i + 1 < len(segs):
                 dirty.append((_frame(segs[i + 1]["t0"]), _frame(segs[i + 1]["t0"] + HEAD)))
-    return [(i0, i1) for i0, i1 in ranges if any(i0 < b and a < i1 for a, b in dirty)], [i for i in (sg["id"] for sg in segs) if i in only]
+    return [(i0, i1) for i0, i1 in ranges if any(i0 < b and a < i1 for a, b in dirty)]
 
 
 class ChunkStopped(RuntimeError):
@@ -1814,9 +2004,9 @@ def engine_stamp():
     import inspect
     h = hashlib.sha256()
     for name in ("render.py", "finish.py"):
-        h.update((HERE / name).read_bytes())
-    h.update(inspect.getsource(_render_chunk).encode())
-    h.update(inspect.getsource(encoder_cmd).encode())
+        h.update(_code_shape((HERE / name).read_text()).encode())
+    h.update(_code_shape(inspect.getsource(_render_chunk)).encode())
+    h.update(_code_shape(inspect.getsource(encoder_cmd)).encode())
     h.update(repr((LOSSLESS, COLOR_TAGS)).encode())
     h.update(os.environ.get("MS_FRAME_FORMAT", "jpeg").encode())
     return h.hexdigest()[:16]
@@ -1966,21 +2156,61 @@ def _render(a, film, st):
     ranges = part_ranges(tl, n)
     jobs = [(str(film), i0, i1, str(parts / f"p{i0:07d}-{i1:07d}.mp4"), a.scale) for i0, i1 in ranges]
     only = segment_pick(tl, a.only, a.seg_from, a.seg_to)
-    if only:
+    finished = (parts / "manifest.json").exists()
+    stale = not (parts / "stamp.txt").exists() or (parts / "stamp.txt").read_text() != stamp
+    excerpt = bool(only) and not finished
+    if getattr(a, "plan", False) or (not only and not a.fresh and finished and stale):
+        # iterating on a finished film: redo only the segments that changed (owner, 2026-11-29: "just render what it
+        # needs to render whenever it needs to iterate vs. re-rendering the entire thing for an hour each time")
+        why, full = plan_changes(film, tl, parts, a.scale)
+        if full:
+            msg = "render: a whole render is needed:\n  " + "\n  ".join(full)
+            if getattr(a, "plan", False) or not a.fresh:
+                raise SystemExit(msg + f"\nRun render --fresh to redo all {n} frames.")
+        else:
+            redo = [sg["id"] for sg in tl["segments"] if sg["id"] in why]
+            frames = sum(i1 - i0 for i0, i1 in dirty_frames(tl, redo, ranges))
+            print(f"render: {len(redo)} of {len(tl['segments'])} segment(s) changed since the last render; redoing {frames} "
+                  f"of {n} frames and keeping the rest")
+            for sid in redo:
+                print(f"  {sid}: {why[sid]}")
+            if getattr(a, "plan", False):
+                return
+            if not redo:
+                (parts / "stamp.txt").write_text(stamp)
+                write_manifest(film, tl, parts, a.scale)
+                print("nothing in the picture changed; out/silent.mp4 stands")
+                return
+            st.note(f"changed segments only: {', '.join(redo)}")
+            for i0, i1 in dirty_frames(tl, redo, ranges):
+                (parts / f"p{i0:07d}-{i1:07d}.mp4").unlink(missing_ok=True)
+                (parts / f"p{i0:07d}-{i1:07d}.raw.mp4").unlink(missing_ok=True)
+            only = redo
+            stale = False
+    elif excerpt:
+        # no finished render yet: render just these segments to review them (out/excerpt.mp4); their parts stay, so the
+        # whole render that follows on the same version of the film reuses them
+        if a.fresh or stale:
+            shutil.rmtree(parts, ignore_errors=True)
+        keep = set(dirty_frames(tl, only, ranges))
+        jobs = [j for j in jobs if (j[1], j[2]) in keep]
+        print(f"render: no finished render yet, so {', '.join(only)} render on their own to out/excerpt.mp4 "
+              f"({sum(j[2] - j[1] for j in jobs)} of {n} frames); a whole render later reuses them")
+    elif only:
         dirty, only = partial_problems(film, tl, parts, only, a.scale, ranges)
         print(f"render --only: {', '.join(only)}; re-rendering {sum(i1 - i0 for i0, i1 in dirty)} of {n} frames "
               f"and keeping the rest from the last render")
         st.note(f"partial render: {', '.join(only)}; other frames kept from the previous render")
         for i0, i1 in dirty:
             (parts / f"p{i0:07d}-{i1:07d}.mp4").unlink(missing_ok=True)
-    elif a.fresh or not (parts / "stamp.txt").exists() or (parts / "stamp.txt").read_text() != stamp:
+    elif a.fresh or stale:
         shutil.rmtree(parts, ignore_errors=True)
     parts.mkdir(parents=True, exist_ok=True)
     (parts / "stamp.txt").write_text(stamp)
     for stale in parts.glob("*.part.mp4"):
         stale.unlink()
     todo = [j for j in jobs if not Path(j[3]).exists()]
-    if len(todo) < len(jobs) and not only:
+    if len(todo) < len(jobs) and not only and not excerpt:
         print(f"resuming: {len(jobs) - len(todo)} of {len(jobs)} chunks already rendered")
     # each worker is a browser page: more than memory allows and the system starts killing them mid-chunk
     asked = a.workers if a.workers is not None else render_workers(tl, sys.platform)
@@ -2032,6 +2262,10 @@ def _render(a, film, st):
                          f"{len(jobs) - len(todo)} finished ones are kept, so running render again picks up from here")
     lst = parts / "list.txt"
     lst.write_text("".join(f"file '{Path(j[3]).name}'\n" for j in jobs))
+    if excerpt:
+        join_parts(lst, film / "out" / "excerpt.mp4")
+        print(f"{sum(j[2] - j[1] for j in jobs)} frames -> {film / 'out' / 'excerpt.mp4'} (picture only)")
+        return
     print(f"encoding {n} frames once from {len(jobs)} lossless chunk(s)", flush=True)
     join_parts(lst, film / "out" / "silent.mp4")
     raw = film / "out" / "silent-raw.mp4"
@@ -2044,6 +2278,10 @@ def _render(a, film, st):
         rl.write_text("".join(f"file '{Path(j[3]).with_suffix('.raw.mp4').name}'\n" for j in jobs))
         run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(rl), "-c", "copy", str(raw)])
     write_manifest(film, tl, parts, a.scale)
+    names = {Path(j[3]).name for j in jobs}             # parts of the old cut that no range uses any more
+    for p in parts.glob("p*.mp4"):
+        if p.name not in names and p.name.replace(".raw.mp4", ".mp4") not in names:
+            p.unlink()
     print(f"{n} frames -> {film / 'out' / 'silent.mp4'}")
 
 
@@ -5056,6 +5294,7 @@ def main():
     p.add_argument("--skip-gate", action="store_true", help="render without a passing check on this version of the film (noted in out/render.status.json)")
     p.add_argument("--allow-spread", action="store_true", help="render although some narrated segments have estimated (spread) word times")
     p.add_argument("--fresh", action="store_true", help="discard finished chunks and render every frame again")
+    p.add_argument("--plan", action="store_true", help="say which segments a render would redo, and why, and stop")
     p.add_argument("--only", help="re-render only these segments (comma-separated ids) and splice them into the last render")
     p.add_argument("--from", dest="seg_from", help="with --to: re-render this run of segments only (inclusive)")
     p.add_argument("--to", dest="seg_to", help="last segment of the --from run")
