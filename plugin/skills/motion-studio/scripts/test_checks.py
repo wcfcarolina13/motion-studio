@@ -288,6 +288,64 @@ class CutawayAndCallouts(unittest.TestCase):
                 self.assertIn('a cutaway has no "camera"', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
 
 
+class AiTells(unittest.TestCase):
+    # owner, 2026-11-29, on "his own books, published by Jobber": "make sure it's always penalized for using this in any
+    # text we plan to display anywhere"
+    def test_tacked_on_clauses_are_caught(self):
+        import tells
+        bad = ["He sold his own books, published by Jobber.", "The units, built by PolyJohn, last ten years.",
+               "Jobber, which was founded by two brothers, prints them.", "PolyJohn, founded in 1965, makes them.",
+               "Ask Jobber, a publisher based in Ohio.", "A slow spring, followed by a rush in May.",
+               "Prices rose, driven by fuel.", "The company, originally launched in Texas, grew."]
+        for b in bad:
+            self.assertTrue(tells.find(b), b)
+        good = ["Jobber, a small Ohio publisher, printed them.", "Cleaned by hand, it takes an hour.", "Each unit is serviced by a truck.",
+                "He left by the back door.", "That estimate, based on county numbers, holds.", "He published his own books through Jobber.",
+                "A truck costs $60,000, and most people finance it."]
+        for g in good:
+            self.assertFalse(tells.find(g), g)
+        self.assertFalse(tells.find("his own books, published by Jobber", allow=["published by Jobber"]))
+        self.assertEqual(tells.main([]), 2)
+
+    def test_lines_and_upload_stop_on_a_tell(self):
+        import argparse, longform, youtube
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            sc = {"title": "Survive Year 1", "segments": [{"id": "s1", "narration": "He sold his own books, published by Jobber."}]}
+            self.assertTrue(longform.tell_problems(film, sc, page=False))
+            sc["allow_tells"] = ["published by Jobber"]
+            self.assertFalse(longform.tell_problems(film, sc, page=False))
+            (film / "script.json").write_text(json.dumps({"title": "t", "segments": [{"id": "s1", "narration": "A truck, built by Ford, hauls it."}]}))
+            with self.assertRaises(SystemExit) as e:
+                longform.cmd_lines(argparse.Namespace(film=str(film), allow_homographs=False))
+            self.assertIn("AI tells", str(e.exception))
+            loc = film / "loc.json"; loc.write_text(json.dumps({"en-GB": {"title": "Units, built by PolyJohn"}, "es": {"title": "Unidades, hechas por PolyJohn"}}))
+            a = argparse.Namespace(title="Year one", allow_tell=None, localizations=str(loc))
+            with self.assertRaises(SystemExit) as e:
+                youtube.tell_check(a, "Plain words.", "en")
+            self.assertIn("en-GB title", str(e.exception))
+            a.localizations = None
+            youtube.tell_check(a, "Plain words.", "en")                         # clean: passes
+            youtube.tell_check(argparse.Namespace(title="Libros, publicados por Jobber", allow_tell=None, localizations=None), "", "es")
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_check_reads_what_the_page_shows(self):
+        import longform
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            Image.new("RGB", (1920, 1080), (226, 214, 190)).save(film / "panels" / "p.png")
+            seg = {"id": "v1", "type": "panel", "t0": 0, "t1": 4, "data": {"image": "panels/p.png", "screen": {
+                   "quad": [[0.3, 0.3], [0.7, 0.3], [0.7, 0.6], [0.3, 0.6]], "lines": ["The guide, written by an old hauler"]}}}
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 4, "segments": [seg]}) + ";\n")
+            hits = longform.tell_problems(film, {"segments": [{"id": "v1", "narration": "Plain words."}]})
+            self.assertEqual(len(hits), 1, hits)
+            self.assertIn("on screen (screen)", hits[0])
+
+
 class ChartLeadIn(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_chart_slides_in_while_it_waits_for_its_first_line(self):
