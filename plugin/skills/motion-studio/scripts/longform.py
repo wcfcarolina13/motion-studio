@@ -548,6 +548,10 @@ def cmd_lines(a):
     if listen:
         print(f"LISTEN: {len(listen)} word(s) with two readings the voice usually gets right; check them in the listen-through: "
               + ", ".join(listen), file=sys.stderr)
+    tp = tell_problems(film, sc, page=False)
+    if tp:
+        raise SystemExit("lines stopped: AI tells in the narration (tells.py); rewrite them before any voice reads them, or "
+                         "list a phrase that must stay in script.json \"allow_tells\":\n  " + "\n  ".join(tp))
     v = voice_for(sc, {})
     paid = sorted({blk for s, _ in lines if (blk := paid_voice_block(sc, voice_for(sc, s)))})
     if paid:
@@ -4109,6 +4113,26 @@ def join_gaps(segs, hold):
 DEADSPACE_ROOM = (380, 170)      # screen px: about the smallest callout card (a value and a one-line label at reading size)
 
 
+def tell_problems(film, sc, page=True):
+    """AI tells (tells.py) in everything the film says or shows: each segment's narration, the title, and every text the
+    page draws (window.STUDIO.text: screens, callouts, tags, chart labels...). Phrases in script.json "allow_tells" pass."""
+    import tells
+    allow, out, seen = sc.get("allow_tells") or [], [], set()
+    if sc.get("title"):
+        out += tells.describe("title", sc["title"], allow)
+    for x in sc.get("segments", []):
+        if x.get("narration"):
+            out += tells.describe(f"{x['id']} narration", x["narration"], allow)
+    if page:
+        import render
+        with render.Film(film) as f:
+            shown = f.page.evaluate("(window.STUDIO.text || []).map(x => [x.where, String(x.text)])")
+        for where, text in shown:
+            if where != "caption" and text not in seen:     # captions are the narration, already read above
+                seen.add(text); out += tells.describe(f"on screen ({where})", text, allow)
+    return out
+
+
 def page_warnings(film):
     """STUDIO.warnings from the page: data the page could not use as given (a bad screen quad, a panel fx it doesn't
     know, a callout with nowhere quiet to go)."""
@@ -4542,6 +4566,14 @@ def _check(a, film):
         write_gate(film, False, len(problems))
         (film / "review" / "check.txt").write_text(f"page: {len(problems)} problem(s)\n" + "\n".join(problems) + "\n")
         raise SystemExit(f"check stopped: the page is not clean ({len(problems)} problem(s)):\n" + "\n".join(problems))
+    # AI tells in anything said or shown fail the check, and render waits (owner, 2026-11-29: "make sure it's always
+    # penalized for using this in any text we plan to display anywhere")
+    tp = tell_problems(film, load_script(film))
+    if tp:
+        write_gate(film, False, len(tp))
+        (film / "review" / "check.txt").write_text(f"AI tells: {len(tp)}\n" + "\n".join(tp) + "\n")
+        raise SystemExit(f"check stopped: {len(tp)} AI tell(s) in the words (tells.py); rewrite them, or list a phrase that must "
+                         "stay in script.json \"allow_tells\":\n" + "\n".join(tp))
     flags += draft_stills(film, segs)
     aline, aflags = alignment_flags(film, load_script(film))
     if aline:

@@ -254,6 +254,24 @@ def synthetic_for(a, cfg):
     return bool(a.synthetic or cfg.get("synthetic") or from_policy)
 
 
+def tell_check(a, desc, lang):
+    """AI tells (tells.py) in the title, description and English localizations stop the upload before anything is sent.
+    The check is English-only; a phrase that must stay is passed with --allow-tell."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tells
+    allow, bad = a.allow_tell or [], []
+    if str(lang).lower().startswith("en"):
+        bad += tells.describe("title", a.title, allow) + tells.describe("description", desc, allow)
+    if a.localizations:
+        for code, v in json.loads(Path(a.localizations).read_text()).items():
+            if str(code).lower().startswith("en"):
+                bad += tells.describe(f"{code} title", v.get("title", ""), allow)
+                bad += tells.describe(f"{code} description", v.get("description", ""), allow)
+    if bad:
+        raise SystemExit("upload stopped: AI tells in the words viewers will read (tells.py); rewrite them, or pass a phrase "
+                         "that must stay with --allow-tell:\n  " + "\n  ".join(bad))
+
+
 def cmd_upload(a):
     path = Path(a.file)
     size = path.stat().st_size
@@ -268,6 +286,7 @@ def cmd_upload(a):
     line = cfg.get("disclosure", "")
     desc = with_disclosure(Path(a.description_file).read_text() if a.description_file else (a.description or ""), line)
     lang = a.language or cfg.get("language", "en")
+    tell_check(a, desc, lang)
     meta = {
         "snippet": {"title": a.title[:100], "description": desc[:5000], "categoryId": a.category,
                     "tags": [t.strip() for t in a.tags.split(",")] if a.tags else [],
@@ -400,6 +419,7 @@ def main():
     p.add_argument("--synthetic", action="store_true", help="declare altered or synthetic content")
     p.add_argument("--publish-at", help="schedule the public release, ISO 8601 UTC, e.g. 2026-11-16T19:00:00Z (private upload only)")
     p.add_argument("--language", help="default language of title and audio (else the channel's, else en)")
+    p.add_argument("--allow-tell", action="append", help="a phrase tells.py may let through (a quotation, a proper name); repeatable")
     p.add_argument("--localizations", help='JSON {"es": {"title", "description"?}, ...}; the disclosure line is added to each')
     p.add_argument("--pre-upload-check", help="command run before any upload call; a non-zero exit refuses the upload "
                                               "(default: $YT_PRE_UPLOAD_CHECK, else the channel's \"pre_upload_check\")")
