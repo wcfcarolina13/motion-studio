@@ -8,8 +8,10 @@ skies and text.
 
 shots.json is the stills route's format: {"style", "faceless"?, "sizes"?, "cast"?, "props"?, "shots": [{"id", "prompt",
 "style"?, "faceless"?, "char_in_frame"?, "props"?, "write_on"?}]}. File-level "cast" and "props" are {"name": "what it looks like"}
-(the lead, the unit model, the truck) and go into every prompt, edits included, so each picture keeps them the same
-and adds none that aren't there. A shot's own "props" stays a list of size-sheet names. A shot's "write_on" names the
+(the lead, the unit model, the truck). Each prompt, edits included, describes the cast named in the shot's
+"char_in_frame" and says nobody is in the picture when that is [], so each person looks the same everywhere and nobody
+shows up uninvited; with a file-level "cast", a shot with no "char_in_frame" (an edit inherits its base shot's) stops
+the run before any call. Props are described when the shot lists them or its words name them, and in every edit. A shot's own "props" stays a list of size-sheet names. A shot's "write_on" names the
 signs, tags, papers or screens the engine will letter (["the price tag"]): the prompt asks for each with a clean, empty
 writing area, and the panel's "screen" writes the words on at their cue (references/styles/cel.md, "Blank props"). Settings, negative prompts and seeds don't apply here; "model" is ignored.
 
@@ -220,24 +222,76 @@ def write_on_sentence(shot):
             "plain paper or screen colour, turned enough toward the camera to read, with room for a short number or a few words to be added later.")
 
 
+def _name(n):
+    """A cast or prop name as the shots write it: lower case, without a leading "the", "a" or "an"."""
+    return re.sub(r"^(the|a|an)\s+", "", str(n).strip().lower())
+
+
+def in_frame(shot, cfg):
+    """The shot's "char_in_frame", or for an edit with none, that of the shot it edits (its people stay); None when
+    neither says."""
+    if "char_in_frame" in (shot or {}):
+        return list(shot.get("char_in_frame") or [])
+    base = (shot or {}).get("edit_from")
+    for x in cfg.get("shots") or []:
+        if base and x.get("id") == base and "char_in_frame" in x:
+            return list(x.get("char_in_frame") or [])
+    return None
+
+
 def cast_sentence(cfg, shot=None):
-    """The job's "cast" and "props" (file level, {"name": "description"}) as one sentence for every prompt, so an edit
-    keeps the lead and the props looking the same (Survive Year 1, 2026-11-28: 31 gap edits went out without them, and 6
-    came back with a porcelain bowl, strangers in place of the lead, a blue truck or a wrong count)."""
+    """The job's "cast" and "props" (file level, {"name": "description"}) as one sentence for each prompt, so a person
+    or a thing looks the same in every picture (Survive Year 1, 2026-11-28: 31 gap edits went out without them, and 6
+    came back with a porcelain bowl, strangers in place of the lead, a blue truck or a wrong count). Only the cast in
+    the shot's "char_in_frame" is described, and an empty one says nobody is in the picture: the whole cast list in
+    every prompt put both men into 14 of 41 lawn care stills meant to be empty or to hold one of them (2026-11-29), "do
+    not add" notwithstanding. Things are described when the shot lists them in "props" or its words name them; an edit
+    keeps every one, since the picture it changes may hold any of them."""
     def items(k):
         v = cfg.get(k)
         return [(n, str(d).strip().rstrip(".")) for n, d in v.items() if str(d).strip()] if isinstance(v, dict) else []
     cast, props = items("cast"), items("props")
-    if not cast and not props:
-        return write_on_sentence(shot)
+    who = in_frame(shot, cfg)
+    if who is not None:
+        names = {_name(n) for n in who}
+        cast = [(n, d) for n, d in cast if _name(n) in names]
+    words = " ".join(str((shot or {}).get(k) or "") for k in ("prompt", "change")).lower()
+    if not (shot or {}).get("change"):
+        listed = {_name(n) for n in (shot or {}).get("props") or []}
+        props = [(n, d) for n, d in props if _name(n) in listed or re.search(r"\b" + re.escape(_name(n)) + r"\b", words)]
     parts = []
-    if cast:
-        parts.append("People: " + "; ".join(f"{n}: {d}" for n, d in cast) + ".")
+    if who == [] and items("cast"):
+        parts.append("Nobody is in this picture: no people, figures, hands or faces anywhere in it, near or far.")
+    elif cast:
+        lead = "The people in this picture are" if who is not None else "Whoever of these people is in the picture is"
+        parts.append(f"{lead} exactly these, looking exactly like this, the same in every picture of this film, and nobody "
+                     "else: " + "; ".join(f"{n}: {d}" for n, d in cast) + ".")
     if props:
-        parts.append("Things: " + "; ".join(f"{n}: {d}" for n, d in props) + ".")
-    return ("Whoever and whatever of these is in the picture looks exactly like this, the same in every picture of this "
-            "film. Do not add any that aren't in it, and do not replace them with other people or things. " + " ".join(parts)
-            + (" " + write_on_sentence(shot) if write_on_sentence(shot) else ""))
+        parts.append("Whatever of these things is in the picture looks exactly like this, the same in every picture of this "
+                     "film: " + "; ".join(f"{n}: {d}" for n, d in props) + ".")
+    w = write_on_sentence(shot)
+    return " ".join(parts + ([w] if w else []))
+
+
+def cast_problems(shots, cfg):
+    """Before any call: with a file-level "cast", every shot says who is in it ("char_in_frame", [] for nobody), and its
+    words name no cast member it leaves out (the lawn care run, 2026-11-29)."""
+    cast = [n for n in (cfg.get("cast") or {})] if isinstance(cfg.get("cast"), dict) else []
+    if not cast:
+        return []
+    out = []
+    for x in shots:
+        who = in_frame(x, cfg)
+        if who is None:
+            out.append(f'{x["id"]}: say who is in the picture with "char_in_frame" (the cast names in it, or [] for nobody); '
+                       "the cast is described only for the people a shot names")
+            continue
+        names = {_name(n) for n in who}
+        words = " ".join(str(x.get(k) or "") for k in ("prompt", "change")).lower()
+        for n in cast:
+            if _name(n) not in names and re.search(r"\b" + re.escape(_name(n)) + r"\b", words):
+                out.append(f'{x["id"]}: the words name "{n}" but "char_in_frame" leaves them out; add them, or reword')
+    return out
 
 
 def ask(shot, style, faceless, scale="", w=1536, h=1024, cast="", refs=()):
@@ -514,7 +568,7 @@ def main():
         for wtxt in ws:
             print(f"LINT {i}: {wtxt}")
     stop = [f'{x["id"]}: "{m}" {why}' for x in todo for m, why in panelqa.refused(x.get("prompt") or x.get("change") or "")]
-    stop += shot_problems(todo, cfg)
+    stop += shot_problems(todo, cfg) + cast_problems(todo, cfg)
     # rule 16.1/16.3: a picture where sizes matter starts from a photo or a to-scale blockout, since the prompt alone
     # missed the size in the first real run; a warning, as the size sheet may list things that don't conflict
     for x in todo:
