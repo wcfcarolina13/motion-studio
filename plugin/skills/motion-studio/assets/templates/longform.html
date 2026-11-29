@@ -798,6 +798,15 @@ B.chart = (s, g) => {
     return { dot, plate, lab, lead, at };
   }).filter(Boolean);
   if (title) K.label(CL ? figText : d.title, s.t0, s.t1, "chart title");
+  // a chart whose first line starts more than 2 s in slides into place over that wait, at the stat drift's speed (16 px/s
+  // at 1080 lines, at most LEAD_MAX px, through the room the unshown end labels leave on the right): the slow push alone
+  // is near still at the centre, and an empty chart held 3.8 s failed final's motion check (Survive Year 1 v38b,
+  // 2026-11-29: 0.08 in page frames, 0.27 with the slide). A pan, not a faster push, so the tick labels don't shimmer.
+  // Not on a chart that carries on a "drawn" run, nor with "lead_pan": false.
+  const LEAD_SPEED = 16, LEAD_MAX = 110;
+  const first = ends.length ? Math.min(...ends.map(e => e.t0)) : s.t0;
+  const leadPan = !d.drawn && chain[0] === s.t0 && first - s.t0 > 2 && d.lead_pan !== false
+    ? Math.min(LEAD_MAX, LEAD_SPEED * (first - s.t0)) * H / 1080 : 0;
   xt.forEach(([, l]) => K.label(String(l), s.t0, s.t1, "chart axis"));
   yt.forEach(v => K.label(chartFmt(v, yf), s.t0, s.t1, "chart axis"));
   if (yLab) K.label(d.y.label, s.t0, s.t1, "chart axis"); if (xLab) K.label(d.x.label, s.t0, s.t1, "chart axis");
@@ -823,7 +832,8 @@ B.chart = (s, g) => {
     });
     // a slow push on the plot's centre, so a chart held after its last line still moves (the owner prefers slow centred
     // pushes to strong ones, 2026-11-26). A run of charts joined by "drawn" shares one push, so the zoom doesn't jump back
-    g.__cam = { cx: W / 2, cy: H / 2, z: 1 + (ZMAX - 1) * K.prog(t, chain[0], chain[1]), frac: 1 };
+    const lp = leadPan * (1 - K.prog(t, s.t0, first));       // linear: a steady slide, landing as the first line starts
+    g.__cam = { cx: W / 2 - lp, cy: H / 2, z: 1 + (ZMAX - 1) * K.prog(t, chain[0], chain[1]), frac: 1 };
   };
 };
 
