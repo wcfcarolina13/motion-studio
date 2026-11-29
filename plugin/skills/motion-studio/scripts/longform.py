@@ -1744,7 +1744,10 @@ def partial_problems(film, tl, parts, only, scale, ranges):
     cues_out = lambda t: [c for c in t.get("cues", []) if c.get("seg") not in only]
     if cues_out(ot) != cues_out(tl):
         probs.append("word cues changed in segments that are not named")
-    rest = lambda t: {k: v for k, v in t.items() if k not in ("segments", "cues") and k not in map_keys}
+    # script_sha is only the stamp of script.json, which changes with any edit; what the edit does to the picture is all in
+    # the timeline compared here (segments, cues, the film-wide keys), so it is left out (every note fix was refused as a
+    # film-wide change and cost a whole render, 2026-11-29)
+    rest = lambda t: {k: v for k, v in t.items() if k not in ("segments", "cues", "script_sha") and k not in map_keys}
     diff = sorted(k for k in set(rest(ot)) | set(rest(tl)) if rest(ot).get(k) != rest(tl).get(k))
     if diff:
         probs.append(f"film-wide timeline settings changed: {', '.join(diff)}")
