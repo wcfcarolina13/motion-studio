@@ -2934,6 +2934,13 @@ def stat_ticks(segs, fps=FPS):
     return out
 
 
+def callout_hits(segs):
+    """(t0, t1) windows where a panel callout lands: a tag slaps on and a "point" leader draws on twos until 1.0 s after
+    its word, so final's pop check allows from 0.1 s before the word to 1.1 s after. Only cued callouts."""
+    return [(x["t"] - 0.1, x["t"] + 1.1) for sg in segs if sg["type"] == "panel"
+            for x in (sg.get("data") or {}).get("callouts") or [] if isinstance(x, dict) and x.get("t") is not None]
+
+
 def map_boil_steps(segs, fps=30, end=None):
     """The map scene's boil: every 8th frame each paper piece, ink line and dust speck jumps to its next small jitter
     (mapscene.js), so the map is never still. Each jump is a step on otherwise held frames, which the pop check reads as a
@@ -2977,6 +2984,10 @@ def _final(a):
     # map pieces slap in (scale 1.1, 0.98, 1.0 on twos) and ransom letters land one by one: hits on purpose
     allow += [(x["t"] - 0.1, x["t"] + 0.6) for sg in tl["segments"] if sg["type"] == "map"
               for x in (sg.get("data") or {}).get("pieces", []) if x.get("t") is not None]
+    # panel callouts land the same way (a tag slaps on, a "point" leader draws on twos until 1.0 s after the word): a hit
+    # on purpose, not a pop (Survive Year 1 v41a's stat callout on "haulers" flagged, 2026-11-29). Uncued ones aren't
+    # allowed, since their time is the page's and a pop there is still worth a look.
+    allow += callout_hits(tl["segments"])
     # paint sweeps (16 frames) and ink strokes (12) are revealed on twos too, each step a held pair of frames: allow the
     # reveal (a US-states film flagged four steps of a paint sweep, 2026-11-25). Uncued ones start 0.2 s / 0.3 s in.
     for sg in tl["segments"]:

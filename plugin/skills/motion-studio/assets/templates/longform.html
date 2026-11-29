@@ -365,8 +365,18 @@ B.cutaway = (s, g) => {
   const over = ly - gapL - V(gy + 20, SAFE.y1);   // ran past the ground: lift the stack back up
   if (over > 0) { let floor = V(gy + 20, SAFE.y1); [...order].reverse().forEach(q => { const hq = q.lines.length * pitch(LS);
     q.ly = Math.min(q.ly, floor - hq); floor = q.ly - gapL; }); }
+  // the scene drifts like a stat scene (statDrift: a slow pan, never a push, so the labels don't shimmer): a cutaway is a
+  // drawing and labels on a plain ground, held still between parts (Survive Year 1's an02 failed final's motion check
+  // with "camera" set, which a cutaway never read, 2026-11-29). "drift" on the segment or its data overrides.
+  if (d.camera !== undefined) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: a cutaway has no "camera"; it drifts like a stat scene ("drift": a speed in px/s, or false)`);
+  const hudUp = [...tagSpans, ...counterSpans].some(sp => sp.t0 < s.t1 && sp.t1 > s.t0);
+  const topC = Math.min(Y(mH * 1.02), order.length ? order[0].ly : Infinity), leftC = Math.min(dimX - 40, per ? x0 - (gap + pw) * k : x0);
+  const room = { up: topC - (hudUp ? V(TAG_TOP + 300, SAFE.y0 + 300) : V(60, SAFE.y0 + 20)), side: leftC - V(80, SAFE.x0 + 20) };
+  const rate = statRate(s, d, s.t0);
   return t => {
     const e = env(t, s), o = 1 - e.o, draw = K.eio(K.prog(t, s.t0, s.t0 + 0.9));
+    const [ddx, ddy] = rate ? statDrift(t, rate, s.t0, s, room) : [0, 0];
+    g.__cam = ddx || ddy ? { cx: W / 2 - ddx, cy: H / 2 + ddy, z: 1, frac: 1 } : null;    // rising into the room above (the stat's sign sinks)
     K.set(ground, { x1: x0 - (per ? (pw + gap) * k + 60 : 60), y1: gy, x2: x0 + sw * k + 60, y2: gy, opacity: o });
     shell.setAttribute("stroke-dashoffset", shellLen * (1 - draw)); shell.style.opacity = o;
     if (man) man.style.opacity = K.eout(K.prog(t, s.t0 + 0.4, s.t0 + 0.9)) * o;
