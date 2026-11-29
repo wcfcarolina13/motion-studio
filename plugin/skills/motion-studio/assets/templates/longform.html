@@ -2544,6 +2544,23 @@ const showLabel = (el, runs, t) => {
 // with the difference under the card for about 2 s ("delta": false hides it, "delta_label" captions it). "tag": "MONTHS 4–6" (or {"text", "at"})
 // does the same for the tag card; "tag": null removes it. Both are read like any other text (size, overlap, contrast,
 // reading time). While the counter is up, the chapter label (top right) is hidden.
+// shared by the HUD, the stat card and the tracker: paper cards, dark ink, a loss in red and a gain in green
+const HUD_PAPER = "#F1EDE4", HUD_NEG = C.NEG || "#B3261E", HUD_POS = C.POS || "#2E7D32";
+// the cards are paper whatever the film's palette, so their ink must be dark: on the engine's default dark palette C.INK
+// is a light grey, and a tag read as light on light (2026-11-26)
+const HUD_INK = (() => { const h = C.INK, n = parseInt(String(h).replace("#", "").slice(0, 6), 16);
+  const lum = ((n >> 16 & 255) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114) / 255;
+  return /^#[0-9a-f]{6}$/i.test(h) && lum > 0.5 ? "#1f1d1a" : h; })();
+// "−$25,375.50k" -> {pre: "$", plus, n: -25375.5, dec, post: "k"}. The sign never stays in pre: fmt writes it for the
+// number it is drawing, so a count from −$25,000 up to "+$30,410" reads −$12,000 ... +$4,000, never "−+$12,000" (v39a)
+const hudNum = str => {
+  const m = String(str).match(/^(.*?)(\d[\d,]*(?:\.\d+)?)(.*)$/);
+  if (!m) return null;
+  const neg = /[−-]/.test(m[1]);
+  return { pre: m[1].replace(/[−+-]/g, ""), plus: /\+/.test(m[1]), n: (neg ? -1 : 1) * parseFloat(m[2].replace(/,/g, "")), dec: (m[2].split(".")[1] || "").length, post: m[3] };
+};
+const hudFmt = (p, n) => (n < 0 ? "−" : p.plus && n > 0 ? "+" : "") + p.pre + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: p.dec, maximumFractionDigits: p.dec }) + p.post;
+
 const HUD = (() => {
   const ev = { counter: [], tag: [] };
   SEGS.forEach(s => ["counter", "tag"].forEach(k => { if (k in s) ev[k].push({ t: s[k] && s[k].t != null ? s[k].t - 0.05 : s.t0, v: s[k], s }); }));
@@ -2559,39 +2576,41 @@ const HUD = (() => {
   const HFV = COLLAGE ? HF.caslon : FONT, HFL = COLLAGE ? HF.elite : SANS, HFN = COLLAGE ? HF.caslonI : SANS;
   const paperOf = (el, x, y, w, h, seed) => { const k = [x, y, w, h].map(v => Math.round(v)).join(",");
     if (el.__k !== k) { el.__k = k; el.setAttribute("d", HO.paperD(x, y, w, h, seed)); } };
-  const PAPER = "#F1EDE4", NEG = C.NEG || "#B3261E", POS = C.POS || "#2E7D32";
-  // the cards are paper whatever the film's palette, so their ink must be dark: on the engine's default dark palette C.INK
-  // is a light grey, and a tag read as light on light (2026-11-26)
-  const lum = h => { const n = parseInt(String(h).replace("#", "").slice(0, 6), 16); return ((n >> 16 & 255) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114) / 255; };
-  const INK = /^#[0-9a-f]{6}$/i.test(C.INK) && lum(C.INK) > 0.5 ? "#1f1d1a" : C.INK;
-  // "−$25,375.50k" -> {pre: "$", plus, n: -25375.5, dec, post: "k"}. The sign never stays in pre: fmt writes it for the
-  // number it is drawing, so a count from −$25,000 up to "+$30,410" reads −$12,000 ... +$4,000, never "−+$12,000" (v39a)
-  const num = str => {
-    const m = String(str).match(/^(.*?)(\d[\d,]*(?:\.\d+)?)(.*)$/);
-    if (!m) return null;
-    const neg = /[−-]/.test(m[1]);
-    return { pre: m[1].replace(/[−+-]/g, ""), plus: /\+/.test(m[1]), n: (neg ? -1 : 1) * parseFloat(m[2].replace(/,/g, "")), dec: (m[2].split(".")[1] || "").length, post: m[3] };
-  };
-  const fmt = (p, n) => (n < 0 ? "−" : p.plus && n > 0 ? "+" : "") + p.pre + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: p.dec, maximumFractionDigits: p.dec }) + p.post;
+  const PAPER = HUD_PAPER, NEG = HUD_NEG, POS = HUD_POS, INK = HUD_INK, num = hudNum, fmt = hudFmt;
   const right = V(W - 56, SAFE.x1 - 20), top = TAG_TOP;
 
   // counter: states between events
   const cs = [];
-  let label = "", note = "";
+  let label = "", note = "", bar = null;
   ev.counter.forEach(e => {
     if (e.v == null) { cs.push({ t: e.t, off: true }); return; }
     if (e.v.__tick != null) {
       const base = cs.length && !cs[cs.length - 1].off ? cs[cs.length - 1] : null, d = num(e.v.__tick);
       if (!base || !base.p || !d) { (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${e.s.id}: tally item "${e.v.__tick}" has "cash" but no counter is up to tick`); return; }
       const delta = /^\s*\+/.test(String(e.v.__tick)) ? Math.abs(d.n) : -Math.abs(d.n), v = fmt(base.p, base.p.n + delta);
-      cs.push({ t: e.t, value: v, label, note, p: num(v), delta: true, dlab: e.v.dlab, heroOpt: false, chap: e.s.chapter || "", tick: true });
+      cs.push({ t: e.t, value: v, label, note, bar, p: num(v), delta: true, dlab: e.v.dlab, heroOpt: false, chap: e.s.chapter || "", tick: true });
       return;
     }
     label = e.v.label != null ? e.v.label : label; note = e.v.note != null ? e.v.note : note;
-    cs.push({ t: e.t, value: String(e.v.value), label, note, p: num(e.v.value), delta: e.v.delta !== false, dlab: e.v.delta_label || "",
+    if ("bar" in e.v) bar = e.v.bar ? (e.v.bar === true ? {} : e.v.bar) : null;
+    cs.push({ t: e.t, value: String(e.v.value), label, note, bar, p: num(e.v.value), delta: e.v.delta !== false, dlab: e.v.delta_label || "",
               heroOpt: e.v.hero, chap: e.s.chapter || "" });
   });
   cs.forEach((c, i) => { c.t1 = i + 1 < cs.length ? cs[i + 1].t : TL.duration; c.prev = i && !cs[i - 1].off ? cs[i - 1] : null; });
+  // the cash bar (owner's pick for lawn care, 2026-11-29: "a cash bar that drains and refills"): a gauge inside the card
+  // under the value, running on the same balance, so it drains with each cost and refills with income as the number
+  // counts. "bar": true (or {"min", "max"}) on a counter turns it on and carries over like the label; "bar": false or a
+  // "counter": null ends it. Unset ends come from the run of values it shows, with zero always inside, so an all-negative
+  // run reads empty at its lowest point and full at break-even; a run that crosses zero shows a tick at zero.
+  { let run = [];
+    const close = () => { if (!run.length) return;
+      const ns = run.map(c => c.p.n).concat([0]), lo = Math.min(...ns), hi = Math.max(...ns), pad = (hi - lo) * 0.06 || 1;
+      const b0 = run[0].bar, mn = b0.min != null ? (num(b0.min) || { n: +b0.min }).n : lo - pad, mx = b0.max != null ? (num(b0.max) || { n: +b0.max }).n : (hi > 0 ? hi + pad : 0);
+      run.forEach(c => { c.barR = [mn, mx > mn ? mx : mn + 1]; }); run = []; };
+    cs.forEach(c => { if (c.off || !c.bar || !c.p) { close(); return; }
+      if (run.length && c.bar !== run[0].bar && (c.bar.min != null || c.bar.max != null)) close();
+      run.push(c); });
+    close(); }
   // the hero: a change lands big near the centre on its word, counts there, holds, then flies and shrinks into the card
   // with its chip (owner, 2026-11-27: a cash change sat "in the corner with very little connection to what's being said.
   // It should have better animation to grab attention before it gets shoved over here in the corner"). On "hero": true,
@@ -2629,6 +2648,8 @@ const HUD = (() => {
   const cLab = K.text("", { ...AUX, "font-family": HFL, "font-size": 22, "font-weight": 700, "letter-spacing": 4, fill: INK, "text-anchor": "end" }, cG);
   const cVal = K.text("", { "font-family": HFV, "font-size": READ, "font-weight": 700, "text-anchor": "end" }, cG);
   const cNote = K.text("", { ...AUX, "font-family": HFN, "font-size": 20, "font-style": "italic", fill: C.GREY, "text-anchor": "end" }, cG);
+  const cBarT = K.el("rect", { fill: "#000", "fill-opacity": 0.08, stroke: INK, "stroke-width": 2, rx: 4 }, cG),
+        cBarF = K.el("rect", { rx: 3 }, cG), cBarZ = K.el("line", { stroke: INK, "stroke-width": 3 }, cG);
   const cTape = COLLAGE ? K.el("path", { fill: HO.PAL.tape, opacity: 0.8 }, cG) : null;
   // in the collage the change is a stub of paper under the card, the amount in its sign's colour, not a coloured chip
   const dG = K.el("g", {}, hudG), dShadow = COLLAGE ? K.el("path", { fill: "#000", opacity: 0.2, filter: `url(#${houseShadow()})` }, dG) : null,
@@ -2639,7 +2660,7 @@ const HUD = (() => {
   const meas = K.text("", { "font-family": HFV, "font-size": READ, "font-weight": 700 }, hudG);
   cs.forEach(c => { if (c.off) return;
     const vals = [c.value].concat(c.prev && c.p && c.prev.p ? [fmt(c.p, c.prev.p.n)] : []);
-    c.w = Math.max(...vals.map(v => { meas.textContent = v + "0"; return meas.getComputedTextLength(); }), c.label.length * 17, c.note.length * 10) + 56;
+    c.w = Math.max(...vals.map(v => { meas.textContent = v + "0"; return meas.getComputedTextLength(); }), c.label.length * 17, c.note.length * 10, c.barR ? 300 : 0) + 56;
     K.label(c.value, c.t, c.t1, "counter");
     if (c.d) { meas.textContent = c.d.text; c.d.w = meas.getComputedTextLength() + 44; K.label(c.d.text, c.t, c.d.t1, "counter"); } });
   // the hero's widths, measured once here: measured each frame, a text under the flight's scale is hinted at another
@@ -2721,7 +2742,7 @@ const HUD = (() => {
           const q = K.prog(t, show.t, show.t + COUNT);
           if (q < 1) { const step = Math.floor(q * 18) / 18; n = show.prev.p.n + (show.p.n - show.prev.p.n) * K.eout(step); txt = fmt(show.p, n); }
         }
-        const w = show.w, h = (show.label ? 30 : 0) + READ * 1.15 + (show.note ? (COLLAGE ? 36 : 30) : 0) + 28;
+        const BAR = 26, w = show.w, h = (show.label ? 30 : 0) + READ * 1.15 + (show.note ? (COLLAGE ? 36 : 30) : 0) + 28 + (show.barR ? BAR + 18 : 0);
         const x0 = right - w, y = top + (1 - a) * -24;
         if (COLLAGE) {
           paperOf(cShadow, x0 + 4, y + 7, w, h, 41); paperOf(cCard, x0, y, w, h, 40);
@@ -2740,6 +2761,14 @@ const HUD = (() => {
         yy += READ * 1.0 + (show.label ? 8 : 4);
         cVal.textContent = txt; K.set(cVal, { x: right - 24, y: yy, fill: n < 0 ? NEG : n > 0 ? POS : INK });
         cNote.textContent = show.note; if (show.note) K.set(cNote, { x: right - 24, y: yy + (COLLAGE ? 36 : 30) });
+        [cBarT, cBarF, cBarZ].forEach(e => K.show(e, !!show.barR));
+        if (show.barR) {      // the gauge fills from the left to the balance it is drawing, so it moves with the count
+          const [mn, mx] = show.barR, bx = x0 + 24, bw = w - 48, by = y + h - 18 - BAR, f = K.clamp01((n - mn) / (mx - mn));
+          K.set(cBarT, { x: bx, y: by, width: bw, height: BAR });
+          K.set(cBarF, { x: bx + 3, y: by + 3, width: Math.max(0, (bw - 6) * f), height: BAR - 6, fill: n < 0 ? NEG : POS });
+          const z = (0 - mn) / (mx - mn), zx = bx + bw * z;
+          K.show(cBarZ, z > 0.02 && z < 0.98); K.set(cBarZ, { x1: zx, x2: zx, y1: by - 6, y2: by + BAR + 6 });
+        }
         cG.setAttribute("opacity", a.toFixed(3));
         cG.setAttribute("transform", `rotate(0.8 ${right} ${top})`);
         // the change chip, under the card's right edge: in over DIN with a small rise, held, out over DOUT
@@ -2821,6 +2850,147 @@ const HUD = (() => {
   };
 })();
 
+// ── the owner stat card and the tracker (owner's pick for lawn care, 2026-11-29: "Runway HUD and stat card") ──
+// "statcard": {"title": "YOU, DAY 1", "rows": [{"label": "Cash", "value": "−$11,600", "src": "H1", "at": "eleven"}, ...],
+// "verdict"?: {"text": "STILL IN THE RED", "tone": "neg" | "pos", "at"}, "hold"?: s, "dim"?: true} on a segment puts a
+// paper card at the centre on its word (or the segment's start): the title, then one row per figure landing on its own
+// word, then the verdict stamped on. It holds to the segment's end (or for "hold" s) and the scene steps back behind it.
+// A later card with the same title is the verdict state: each row whose label was on the earlier card shows the earlier
+// value and counts to the new one on its word. Real figures only: every row with a value needs "src" (a claim id), and a
+// "?" or "—" value (still to be filled) may only stand on a card without a verdict; both warn.
+// "tracker": {"value": 4, "label": "Lawns", "of"?: 16, "at"} sets a small counter card top left, under the tag card's
+// place, for a count that is not money; a new value counts to it over 0.6 s; "tracker": null takes it away.
+const STATS = (() => {
+  const cards = SEGS.filter(s => s.statcard && typeof s.statcard === "object");
+  const tev = SEGS.filter(s => "tracker" in s).map(s => ({ t: s.tracker && s.tracker.t != null ? s.tracker.t - 0.05 : s.t0, v: s.tracker, s }));
+  if (!cards.length && !tev.length) return null;
+  const warn = m => (window.STUDIO.warnings = window.STUDIO.warnings || []).push(m);
+  const PAPER = HUD_PAPER, INK = HUD_INK, NEG = HUD_NEG, POS = HUD_POS, num = hudNum, fmt = hudFmt;
+  const g = K.group("stats"), DIM = 0.3, IN = 0.3, OUT = 0.3, COUNT = 0.6;
+  const OPEN = v => /^\s*(\?|—|–|-)\s*$/.test(String(v));
+  const tone = (v, p) => p && /[$€£]/.test(v) ? (p.n < 0 ? NEG : p.n > 0 ? POS : INK) : INK;
+  const meas = K.text("", { "font-family": FONT, "font-size": READ, "font-weight": 700 }, g);
+  const wOf = (str, fs = READ, fam = FONT) => { meas.setAttribute("font-size", fs); meas.setAttribute("font-family", fam); meas.textContent = str; return meas.getComputedTextLength(); };
+  // the cards, laid out once
+  const byTitle = {};
+  const SC = cards.map(s => {
+    const d = s.statcard, t0 = d.t != null ? d.t - 0.05 : s.t0, t1 = d.hold ? Math.min(s.t1, t0 + d.hold) : s.t1;
+    const title = String(d.title || ""), before = byTitle[title.toLowerCase()];
+    const rows = (d.rows || []).map((r, k) => {
+      const value = String(r.value != null ? r.value : "?"), p = OPEN(value) ? null : num(value);
+      if (!OPEN(value) && !r.src) warn(`${s.id}: stat card row "${r.label}" (${value}) has no "src"; the card shows real figures only, so give it the claim it comes from`);
+      if (OPEN(value) && d.verdict) warn(`${s.id}: stat card row "${r.label}" is still "${value}" on a verdict card; fill it in`);
+      const old = before && before.rows.find(o => o.label.toLowerCase() === String(r.label).toLowerCase());
+      const rt = r.t != null ? r.t - 0.05 : t0 + IN + 0.25 * k;
+      return { label: String(r.label || ""), value, p, src: r.src || "", t: rt, old: old && old.value !== value ? old : null };
+    });
+    const v = d.verdict ? (typeof d.verdict === "string" ? { text: d.verdict } : d.verdict) : null;
+    const vt = v ? (v.t != null ? v.t - 0.05 : Math.max(...rows.map(r => r.t), t0) + 0.6) : null;
+    if (v && vt > t1 - 0.6) warn(`${s.id}: the stat card's verdict lands ${(t1 - vt).toFixed(1)} s before the card goes; cue it earlier or hold the card longer`);
+    rows.forEach(r => { if (r.t > t1 - 0.5) warn(`${s.id}: stat card row "${r.label}" lands after the card has gone`); });
+    const c = { s, title, rows, t0, t1, verdict: v, vt, dim: d.dim !== false };
+    // layout: the title, the rows (label left, value right, both at reading size), a gap, the verdict stamp
+    const gap = 48, lw = Math.max(0, ...rows.map(r => wOf(r.label.toUpperCase(), READ, SANS))), vw = Math.max(0, ...rows.map(r => Math.max(wOf(r.value + "0"), r.old ? wOf(r.old.value + "0") : 0)));
+    const tw = wOf(title.toUpperCase(), READ, SANS), stw = v ? wOf(String(v.text).toUpperCase(), Math.round(READ * 1.15), SANS) + 70 : 0;
+    c.w = Math.min(VERT ? SAFE.x1 - SAFE.x0 - 20 : W * 0.7, Math.max(lw + gap + vw, tw, stw) + 96);
+    c.rh = Math.round(READ * 1.45); c.th = title ? Math.round(READ * 1.7) : 24;
+    c.h = c.th + rows.length * c.rh + (v ? Math.round(READ * 2.1) : 0) + 40;
+    c.x0 = W / 2 - c.w / 2; c.y0 = Math.max(VERT ? SAFE.y0 + 10 : 40, V(H * 0.46, SMID) - c.h / 2);
+    if (c.w < Math.max(lw + gap + vw, tw, stw) + 96) warn(`${s.id}: the stat card is wider than the frame; shorten its labels or values`);
+    if (title) K.label(title, t0, t1, "stat card");
+    rows.forEach(r => { K.label(r.label, r.t, t1, "stat card"); K.label(r.value, r.t, t1, "stat card"); });
+    if (v) K.label(String(v.text), vt, t1, "stat card");
+    byTitle[title.toLowerCase()] = c;
+    return c;
+  });
+  SC.forEach((c, i) => { if (i && SC[i - 1].t1 > c.t0) warn(`${c.s.id}: two stat cards are up at once; the earlier one is cut short`); });
+  const cG = K.el("g", {}, g), cSh = K.el("rect", { fill: "#000", opacity: 0.18 }, cG), cCard = K.el("rect", { fill: PAPER, stroke: INK, "stroke-width": 3 }, cG);
+  const cRule = K.el("line", { stroke: INK, "stroke-width": 2 }, cG);
+  const cTitle = K.text("", { "font-family": SANS, "font-size": READ, "font-weight": 700, "letter-spacing": 3, fill: INK, "text-anchor": "middle" }, cG);
+  const rowEls = []; const rowEl = k => rowEls[k] || (rowEls[k] = {
+    lab: K.text("", { "font-family": SANS, "font-size": READ, "font-weight": 700, "letter-spacing": 2, fill: INK }, cG),
+    val: K.text("", { "font-family": FONT, "font-size": READ, "font-weight": 700, "text-anchor": "end" }, cG) });
+  const sG = K.el("g", {}, cG), sBox = K.el("rect", { fill: "none", "stroke-width": 6, rx: 6 }, sG),
+        sTxt = K.text("", { "font-family": SANS, "font-size": Math.round(READ * 1.15), "font-weight": 800, "letter-spacing": 4, "text-anchor": "middle" }, sG);
+  // the tracker
+  const TS_ = []; let tlab = "", tof = null;
+  tev.sort((a, b) => a.t - b.t).forEach(e => {
+    if (e.v == null) { TS_.push({ t: e.t, off: true }); return; }
+    const v = typeof e.v === "object" ? e.v : { value: e.v };
+    tlab = v.label != null ? String(v.label) : tlab; tof = "of" in v ? v.of : tof;
+    const p = num(v.value); if (!p) warn(`${e.s.id}: tracker value "${v.value}" has no number to count`);
+    TS_.push({ t: e.t, value: String(v.value), label: tlab, of: tof, p });
+  });
+  TS_.forEach((x, i) => { x.t1 = i + 1 < TS_.length ? TS_[i + 1].t : TL.duration; x.prev = i && !TS_[i - 1].off ? TS_[i - 1] : null;
+    if (!x.off) { K.label(x.value, x.t, x.t1, "tracker"); if (x.of != null) K.label("/ " + x.of, x.t, x.t1, "tracker"); } });
+  const tW = Math.max(0, ...TS_.filter(x => !x.off).map(x => Math.max(wOf(x.label.toUpperCase(), 22, SANS) + 8, wOf(x.value + "0") + (x.of != null ? wOf("/ " + x.of) + READ * 0.28 : 0)))) + 48;
+  meas.remove();
+  const tG = K.el("g", {}, g), tSh = K.el("rect", { fill: "#000", opacity: 0.18 }, tG), tCard = K.el("rect", { fill: PAPER, stroke: INK, "stroke-width": 2 }, tG);
+  const tLab = K.text("", { ...AUX, "font-family": SANS, "font-size": 22, "font-weight": 700, "letter-spacing": 4, fill: INK }, tG);
+  const tVal = K.text("", { "font-family": FONT, "font-size": READ, "font-weight": 700, fill: INK }, tG);
+  const tOf = K.text("", { "font-family": FONT, "font-size": READ, "font-weight": 700, fill: "#5f5b54" }, tG);     // a fixed dark grey: the card is paper on any palette
+  // under the tag card's place, so it never jumps when a tag comes and goes
+  const tx0 = TAG_LEFT, ty0 = TAG_TOP + READ * 1.45 + 22;
+  window.STUDIO.statcards = SC.map(c => ({ seg: c.s.id, t0: c.t0, t1: c.t1, box: [c.x0, c.y0, c.w, c.h] }));
+  const at = (list, t) => { let cur = null; for (const x of list) if (t >= x.t) cur = x; return cur; };
+  const counted = (from, to, t, t0) => { const q = K.prog(t, t0, t0 + COUNT); return q >= 1 ? to : from + (to - from) * K.eout(Math.floor(q * 18) / 18); };
+  return {
+    frame(t) {
+      // the card
+      const c = SC.find((x, i) => t >= x.t0 && t < Math.min(x.t1, SC[i + 1] ? SC[i + 1].t0 : 1e9));
+      K.show(cG, !!c);
+      if (c) {
+        const a = Math.min(K.eout(K.prog(t, c.t0, c.t0 + IN)), 1 - K.ein(K.prog(t, c.t1 - OUT, c.t1)));
+        const { x0, y0, w, h } = c, cx = x0 + w / 2;
+        K.set(cSh, { x: x0 + 7, y: y0 + 10, width: w, height: h }); K.set(cCard, { x: x0, y: y0, width: w, height: h });
+        cTitle.textContent = c.title.toUpperCase(); K.set(cTitle, { x: cx, y: y0 + READ * 1.15 });
+        K.show(cRule, !!c.title); K.set(cRule, { x1: x0 + 30, x2: x0 + w - 30, y1: y0 + c.th, y2: y0 + c.th });
+        rowEls.forEach((e, k) => { K.show(e.lab, k < c.rows.length); K.show(e.val, k < c.rows.length); });
+        c.rows.forEach((r, k) => {
+          const e = rowEl(k), y = y0 + c.th + 12 + (k + 0.78) * c.rh, ra = K.eout(K.prog(t, r.t, r.t + 0.2));
+          // a row whose earlier value stands shows it until its word, then counts to the new one
+          const shown = r.old ? 1 : ra;
+          e.lab.textContent = r.label.toUpperCase(); K.set(e.lab, { x: x0 + 48, y, opacity: shown.toFixed(3) });
+          let txt = r.value, col = tone(r.value, r.p);
+          if (r.old && t < r.t) { txt = r.old.value; col = tone(r.old.value, r.old.p); }
+          else if (r.old && r.old.p && r.p && r.old.p.pre === r.p.pre) { const n = counted(r.old.p.n, r.p.n, t, r.t); txt = fmt(r.p, n); col = tone(txt, { n }); }
+          e.val.textContent = txt;
+          K.set(e.val, { x: x0 + w - 48, y: y + (r.old ? 0 : (1 - ra) * 14), fill: col, opacity: shown.toFixed(3) });
+        });
+        K.show(sG, !!c.verdict && t >= c.vt);
+        if (c.verdict && t >= c.vt) {
+          const col = c.verdict.tone === "pos" ? POS : c.verdict.tone === "neg" ? NEG : INK, sy = y0 + h - READ * 1.25 - 14;
+          sTxt.textContent = String(c.verdict.text).toUpperCase();
+          const sw = sTxt.getComputedTextLength() + 60, sh = READ * 1.55;
+          K.set(sBox, { x: cx - sw / 2, y: sy - sh / 2, width: sw, height: sh, stroke: col }); K.set(sTxt, { x: cx, y: sy + READ * 0.4, fill: col });
+          // stamped: lands from 1.35x over 0.16 s, tilted
+          const q = K.prog(t, c.vt, c.vt + 0.16), sc = 1.35 - 0.35 * K.ein(q);
+          sG.setAttribute("transform", `translate(${cx} ${sy}) rotate(-4) scale(${sc.toFixed(3)}) translate(${-cx} ${-sy})`);
+          sG.setAttribute("opacity", Math.min(1, q * 3).toFixed(3));
+        }
+        cG.setAttribute("opacity", a.toFixed(3));
+        cG.setAttribute("transform", `translate(0 ${((1 - a) * 24).toFixed(1)})`);
+        // the scene steps back behind the card (multiplied with the HUD hero's own dim, which runs first)
+        if (c.dim) { const cur = +(sceneG.getAttribute("opacity") || 1); sceneG.setAttribute("opacity", (cur * (1 - (1 - DIM) * a)).toFixed(3)); }
+      }
+      // the tracker
+      const x = at(TS_, t), before = x && x.off ? TS_[TS_.indexOf(x) - 1] : null, on = x && !x.off, show = on ? x : before && !before.off ? before : null;
+      const ta = on ? (x.prev ? 1 : K.eout(K.prog(t, x.t, x.t + 0.25))) : show ? 1 - K.ein(K.prog(t, x.t, x.t + 0.25)) : 0;
+      K.show(tG, ta > 0.01 && !!show);
+      if (show && ta > 0.01) {
+        let txt = show.value, n = show.p ? show.p.n : 0;
+        if (on && show.prev && show.prev.p && show.p) { n = counted(show.prev.p.n, show.p.n, t, show.t); txt = fmt(show.p, Math.round(n * 10 ** show.p.dec) / 10 ** show.p.dec); }
+        tLab.textContent = show.label.toUpperCase(); tVal.textContent = txt; tOf.textContent = show.of != null ? "/ " + show.of : "";
+        const y = ty0 + (1 - ta) * -24, lh = show.label ? 30 : 0, h = lh + READ * 1.15 + 24;
+        K.set(tSh, { x: tx0 + 5, y: y + 7, width: tW, height: h }); K.set(tCard, { x: tx0, y, width: tW, height: h });
+        K.set(tLab, { x: tx0 + 24, y: y + 36 }); K.set(tVal, { x: tx0 + 24, y: y + lh + READ * 1.02 });
+        K.set(tOf, { x: tx0 + 24 + tVal.getComputedTextLength() + READ * 0.28, y: y + lh + READ * 1.02 });
+        tG.setAttribute("opacity", ta.toFixed(3)); tG.setAttribute("transform", `rotate(-0.8 ${tx0} ${ty0})`);
+      }
+    },
+  };
+})();
+
 // ── render(t) ────────────────────────────────────────────
 K.run(t => {
   if (MAP) MAP.frame(t);
@@ -2850,7 +3020,9 @@ K.run(t => {
   });
   showSource(t);
   showLabel(chapterT, chapRuns, t);
+  sceneG.removeAttribute("opacity");      // each frame starts undimmed: the HUD hero may dim the scene, then the stat card multiplies that
   if (HUD) { HUD.frame(t); if (HUD.counterOn(t)) chapterT.setAttribute("opacity", 0); }
+  if (STATS) STATS.frame(t);
   if (TALLY) TALLY.frame(t);
   capPages.forEach(pg => {
     // a page leaves in the 0.18 s before the next one rises, so two pages never share the band

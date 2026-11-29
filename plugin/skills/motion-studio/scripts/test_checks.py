@@ -346,6 +346,88 @@ class AiTells(unittest.TestCase):
             self.assertIn("on screen (screen)", hits[0])
 
 
+class RunwayHud(unittest.TestCase):
+    # lawn care Survive Year 1, 2026-11-29: the owner picked "Runway HUD and stat card": an owner stat card (start and
+    # verdict, real figures only), a cash bar that drains and refills, a corner counter for lawns
+    SEGS = [
+        {"id": "s1", "type": "title", "t0": 0, "t1": 6, "data": {"text": "Month 0"},
+         "statcard": {"title": "You, day one", "t": 0.5, "rows": [{"label": "Cash", "value": "−$11,600", "src": "H1", "t": 1.0},
+                      {"label": "Lawns", "value": "0", "src": "H", "t": 1.6}, {"label": "First month ahead", "value": "?", "t": 2.2}]}},
+        {"id": "s2", "type": "title", "t0": 6, "t1": 12, "data": {"text": "April"},
+         "counter": {"value": "−$11,250", "label": "Cash", "bar": True, "t": 6.2, "hero": False}, "tracker": {"value": 1, "label": "Lawns", "of": 16, "t": 6.4}},
+        {"id": "s3", "type": "title", "t0": 12, "t1": 16, "data": {"text": "May"},
+         "counter": {"value": "−$11,730", "t": 12.2, "hero": False}, "tracker": {"value": 2, "t": 13}},
+        {"id": "s4", "type": "title", "t0": 16, "t1": 20, "data": {"text": "October"},
+         "counter": {"value": "−$3,266", "t": 16.2, "hero": False}, "tracker": {"value": 16, "t": 17}},
+        {"id": "s5", "type": "title", "t0": 20, "t1": 28, "data": {"text": "Year end"}, "counter": None, "tracker": None,
+         "statcard": {"title": "You, day one", "t": 20.3, "rows": [{"label": "Cash", "value": "−$3,620", "src": "H6", "t": 21},
+                      {"label": "Lawns", "value": "16", "src": "H", "t": 22}, {"label": "First month ahead", "value": "May", "t": 23}],
+                      "verdict": {"text": "Still in the red", "tone": "neg", "t": 24.5}}},
+    ]
+
+    def test_pace_counts_the_cues(self):
+        import pace
+        def worded(x):              # timeline leaves "at" beside every word time it resolves
+            if isinstance(x, dict):
+                return {k: worded(v) for k, v in x.items()} | ({"at": "w"} if "t" in x else {})
+            return [worded(v) for v in x] if isinstance(x, list) else x
+        self.assertEqual(pace.events(worded(self.SEGS[4])), [20, 20.3, 21, 22, 23, 24.5])
+        self.assertIn(13, pace.events(worded(self.SEGS[2])))
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_stat_card_bar_and_tracker(self):
+        import longform, render
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 28, "segments": self.SEGS}) + ";\n")
+            bar = "(() => { const r = [...document.querySelectorAll('#svg rect[rx=\"3\"]')].find(e => e.style.display !== 'none' && +e.getAttribute('height') > 10); return r ? +r.getAttribute('width') : null; })()"
+            dim = "document.getElementById('scenes').getAttribute('opacity')"
+            with render.Film(film) as f:
+                def seen(t):
+                    f.seek(t); return " | ".join(f.page.evaluate(longform.VISIBLE_TEXT) if isinstance(f.page.evaluate(longform.VISIBLE_TEXT), list) else [])
+                f.seek(0.8); early = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(2.6); start = str(f.page.evaluate(longform.VISIBLE_TEXT)); d1 = f.page.evaluate(dim)
+                f.seek(2.6); d2 = f.page.evaluate(dim)
+                f.seek(7.0); calm = f.page.evaluate(dim); w_apr = f.page.evaluate(bar); apr = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(15.0); w_may = f.page.evaluate(bar); may = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(19.5); w_oct = f.page.evaluate(bar); octo = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(20.8); before = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(23.5); after = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                f.seek(25.5); stamped = str(f.page.evaluate(longform.VISIBLE_TEXT))
+                warns = " ".join(f.page.evaluate("window.STUDIO.warnings || []"))
+                self.assertFalse(f.errors)
+        self.assertNotIn("−$11,600", early)                       # a row waits for its word
+        self.assertIn("−$11,600", start); self.assertIn("FIRST MONTH AHEAD", start)
+        self.assertAlmostEqual(float(d1), 0.3, places=2); self.assertEqual(d1, d2)      # the scene steps back, the same on every seek
+        self.assertIsNone(calm)                                    # and comes back with the card gone
+        self.assertIn("/ 16", apr); self.assertIn("2", may); self.assertIn("16", octo)
+        self.assertLess(w_may, w_apr); self.assertGreater(w_oct, 3 * w_may)              # drains with a cost, refills with income
+        self.assertIn("−$11,600", before); self.assertNotIn("−$3,620", before)          # the verdict card starts from the old figure
+        self.assertIn("−$3,620", after); self.assertIn("May", after)
+        self.assertNotIn("STILL IN THE RED", after); self.assertIn("STILL IN THE RED", stamped)
+        self.assertIn('row "First month ahead" (May) has no "src"', warns)                # real figures only
+        self.assertNotIn('"Cash"', warns)
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_open_value_on_a_verdict_warns(self):
+        import longform, render
+        seg = {"id": "v", "type": "title", "t0": 0, "t1": 6, "data": {"text": "x"},
+               "statcard": {"title": "You", "rows": [{"label": "Cash", "value": "?"}], "verdict": "Survived"}}
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f_ in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f_, film / f_)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 6, "segments": [seg]}) + ";\n")
+            with render.Film(film) as f:
+                warns = " ".join(f.page.evaluate("window.STUDIO.warnings || []"))
+                self.assertFalse(f.errors)
+        self.assertIn('is still "?" on a verdict card', warns)
+
+
 class ChartLeadIn(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_chart_slides_in_while_it_waits_for_its_first_line(self):

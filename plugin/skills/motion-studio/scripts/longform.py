@@ -1111,7 +1111,7 @@ def cmd_timeline(a):
         else:
             dur = s.get("hold", 3.0)
         dur += holds[s["id"]][1]
-        seg = {k: s[k] for k in ("id", "type", "data", "source", "chapter", "cast", "speaker", "mono", "sfx", "bed", "illustrative", "payoff", "steady", "counter", "tag", "tally", "source_plate", "deadspace", "drift", "intro", "shows", "unshown") if k in s}
+        seg = {k: s[k] for k in ("id", "type", "data", "source", "chapter", "cast", "speaker", "mono", "sfx", "bed", "illustrative", "payoff", "steady", "counter", "tag", "tally", "statcard", "tracker", "source_plate", "deadspace", "drift", "intro", "shows", "unshown") if k in s}
         seg.update(t0=round(t, 3), t1=round(t + dur, 3), join=holds[s["id"]][0], hold_after=holds[s["id"]][1])
         w = allwords.get(s["id"])
         if w and w.get("text") == s.get("narration"):
@@ -1173,6 +1173,11 @@ def cmd_timeline(a):
                 seg[k] = {"value" if k == "counter" else "text": str(v)}
             if isinstance(seg.get(k), dict):
                 resolve_cues(seg[k], seg.get("words"), seg, problems, cues)
+        if isinstance(seg.get("tracker"), (str, int, float)):     # the tracker: a bare number is its value
+            seg["tracker"] = {"value": seg["tracker"]}
+        for k in ("statcard", "tracker"):               # the stat card's rows and verdict, and the tracker, land on words
+            if isinstance(seg.get(k), dict):
+                resolve_cues(seg[k], seg.get("words"), seg, problems, cues, k)
         if isinstance(seg.get("tally"), dict):      # napkin math (longform.md): each line lands on its word
             resolve_cues(seg["tally"], seg.get("words"), seg, problems, cues)
         if seg.get("bed"):      # ambience under the whole segment: "bed": "rain glass" (or a list)
@@ -2281,8 +2286,10 @@ def build_sfx(film, tl, sr=48000, drawn_ok=False):
     if any(sg["type"] == "map" for sg in tl["segments"]):    # the map scene's sounds: recordings only, like named foley
         for k in ("marker", "typewriter", "whoosh"):
             kinds.setdefault(k, recorded_sfx(k))
-    if any(isinstance(sg.get("counter"), dict) for sg in tl["segments"]):
+    if any(isinstance(sg.get("counter"), dict) or isinstance(sg.get("tracker"), dict) for sg in tl["segments"]):
         kinds.setdefault("tick", recorded_sfx("tick"))
+    if any(isinstance((sg.get("statcard") or {}).get("verdict"), dict) for sg in tl["segments"]):
+        kinds.setdefault("thud", recorded_sfx("thud"))
     # script.json "ui_sounds": {"ping": false, "buzz": {"gain": 0.2, "lowpass": 2500}} sets a film's default per kind
     tuned = load_script(film).get("ui_sounds") or {}
     unknown = [k for k in tuned if kind_key(k) not in kinds]
@@ -2337,6 +2344,15 @@ def build_sfx(film, tl, sr=48000, drawn_ok=False):
         if isinstance(sg.get("counter"), dict):      # the HUD counter ticks as it counts to a new value (recordings only)
             t = sg["counter"].get("t", sg["t0"]) - 0.05
             events += [(t + k * 0.1, "tick") for k in range(6)]
+        if isinstance(sg.get("tracker"), dict):      # the tracker ticks once per step it counts, at most six
+            t = sg["tracker"].get("t", sg["t0"]) - 0.05
+            events += [(t + k * 0.1, "tick") for k in range(6)]
+        sc_ = sg.get("statcard") if isinstance(sg.get("statcard"), dict) else {}
+        for r in sc_.get("rows") or []:              # a paper tick as each stat row lands, a thud on the verdict stamp
+            if isinstance(r, dict) and r.get("t") is not None:
+                events.append((r["t"] - 0.05, "pin"))
+        if isinstance(sc_.get("verdict"), dict) and sc_["verdict"].get("t") is not None:
+            events.append((sc_["verdict"]["t"] - 0.05, "thud"))
     skipped = sum(1 for _, k in events if k in missing)
     muted = sum(1 for _, k in events if k in off)
     events = sorted(e for e in events if e[1] not in missing and e[1] not in off)
@@ -3981,12 +3997,15 @@ def overlaps(film, segs, step):
         # the counter's heroes hold big at the centre for about a second: sample each one twice while it holds, so a hero
         # landing on a callout is seen (the episode thread, 2026-11-28, v31a)
         heroes = f.page.evaluate("window.STUDIO.heroes || []")
+        cards = f.page.evaluate("window.STUDIO.statcards || []")      # the stat card holds at the centre too
         for s in segs:
             rest = {max(s["t0"] + 0.5, s["t1"] - 0.4)}
             rest |= {c["t"] + 0.7 for c in walk_cues(s.get("data")) if s["t0"] < c["t"] + 0.7 < s["t1"] - 0.3}
             ts = rest | {r + 0.3 for r in rest if r + 0.3 < s["t1"] - 0.05}
             for h in heroes:
                 ts |= {x for x in (h["t0"] + 0.45, h["t0"] + 0.75) if x < h["fly"] and s["t0"] + 0.05 < x < s["t1"] - 0.05}
+            for c in cards:
+                ts |= {x for x in (c["t0"] + 0.6, c["t1"] - 0.4) if s["t0"] + 0.05 < x < s["t1"] - 0.05}
             if step:
                 ts |= {s["t0"] + 0.25 + k * step for k in range(int((s["t1"] - s["t0"] - 0.5) / step) + 1)}
             seg = {}
