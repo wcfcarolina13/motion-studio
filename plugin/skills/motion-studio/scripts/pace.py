@@ -61,6 +61,8 @@ def events(seg):
         v = seg.get(k)
         if isinstance(v, dict) and isinstance(v.get("t"), (int, float)):
             ts.add(v["t"])
+    for k in ("statcard", "tracker"):       # the stat card's rows and verdict, and the tracker, land on their words
+        ts |= set(walk_timed(seg.get(k)))
     ta = seg.get("tally")
     if isinstance(ta, dict):
         ts |= {it["t"] for it in ta.get("items") or [] if isinstance(it, dict) and isinstance(it.get("t"), (int, float))}
