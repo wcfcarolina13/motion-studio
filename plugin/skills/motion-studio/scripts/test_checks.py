@@ -1014,7 +1014,7 @@ class CodexEdit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             shots = {"style": "ink.", "cast": {"the owner": "a woman in her 40s, short grey hair, navy work jacket"},
                      "props": {"the truck": "white box truck with a blue stripe", "the unit": "green plastic porta-potty"},
-                     "shots": [{"id": "a", "prompt": "The owner by the truck."},
+                     "shots": [{"id": "a", "prompt": "The owner by the truck.", "char_in_frame": ["owner"]},
                                {"id": "a2", "edit_from": "a", "change": "the owner opens the truck door"}]}
             r = self.run_it(d, "1536x1024 1536x1024", "", shots=shots)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1022,10 +1022,34 @@ class CodexEdit(unittest.TestCase):
             for pr in prompts:
                 self.assertIn("the owner: a woman in her 40s, short grey hair, navy work jacket", pr)
                 self.assertIn("the truck: white box truck with a blue stripe", pr)
-                self.assertIn("Do not add any that aren't in it", pr)
+                self.assertIn("and nobody else", pr)
             bad = dict(shots, cast=["the owner"])
             r = self.run_it(d, "1536x1024", "", "--check", ok=False, shots=bad)
             self.assertIn('"cast" at the file level', r.stdout + r.stderr)
+
+    def test_cast_only_for_who_is_in_frame(self):
+        # lawn care, 2026-11-29: the whole cast in every prompt put both men into 14 of 41 stills meant to be empty or
+        # to hold one of them
+        import codex_stills
+        cfg = {"cast": {"Andrew": "a lean man in a green cap", "You": "a stocky man in a grey hoodie"},
+               "props": {"the mower": "a red zero-turn mower", "the trailer": "a black open trailer"},
+               "shots": [{"id": "empty", "prompt": "An empty lawn at dawn.", "char_in_frame": []},
+                         {"id": "one", "prompt": "Andrew on the mower.", "char_in_frame": ["Andrew"]},
+                         {"id": "one2", "edit_from": "one", "change": "his cap is off"},
+                         {"id": "loose", "prompt": "Andrew waves at you."}]}
+        sh = {x["id"]: x for x in cfg["shots"]}
+        empty = codex_stills.cast_sentence(cfg, sh["empty"])
+        self.assertIn("Nobody is in this picture", empty); self.assertNotIn("Andrew", empty); self.assertNotIn("mower", empty)
+        one = codex_stills.cast_sentence(cfg, sh["one"])
+        self.assertIn("Andrew: a lean man", one); self.assertNotIn("grey hoodie", one)
+        self.assertIn("the mower: a red", one); self.assertNotIn("trailer", one)          # the words name the mower only
+        edit = codex_stills.cast_sentence(cfg, sh["one2"])
+        self.assertIn("Andrew: a lean man", edit); self.assertNotIn("grey hoodie", edit)   # inherits its base's people
+        self.assertIn("the trailer", edit)                                                # an edit keeps every thing
+        probs = codex_stills.cast_problems(cfg["shots"] + [{"id": "odd", "prompt": "You mow while Andrew watches.", "char_in_frame": ["You"]}], cfg)
+        self.assertEqual(len(probs), 2, probs)
+        self.assertIn('loose: say who is in the picture', probs[0]); self.assertIn('odd: the words name "Andrew"', probs[1])
+        self.assertEqual(codex_stills.cast_problems(cfg["shots"][:3], {"shots": cfg["shots"]}), [])   # no cast, no rule
 
     def test_frame_snaps_to_its_base_frame(self):
         # episode thread, 2026-11-27: a 1672x940 base came back cropped to 1671x940 and timeline stopped on

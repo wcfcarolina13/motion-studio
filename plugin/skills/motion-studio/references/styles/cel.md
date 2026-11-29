@@ -25,7 +25,7 @@ codex_stills already adds its own line against writing, letters, numbers and log
 
 ## Cast
 
-Two people carry most films in this look. They go in the job's `"cast"`, written as what each one has, so the lead and the antagonist are never mixed up.
+Two people carry most films in this look. They go in the job's `"cast"`, written as what each one has, so the lead and the antagonist are never mixed up. Each shot names who is in it with `"char_in_frame"` (`[]` for nobody), and only those people are described in its prompt. An empty list asks for a picture with nobody in it. Sending the whole cast with every shot put both men into 14 of 41 lawn care stills meant to be empty or to hold one of them (2026-11-29). With a cast set, a shot that doesn't say who is in it, or whose words name someone its list leaves out, stops the run before any call. An edit keeps its base shot's people. Trade-off: a cast member drawn small in the background must be listed too, or the run describes nobody for them and they may come out as a stranger.
 
 - **The lead** (the viewer's stand-in, "you"): sympathetic. Slight caricature only: a rounder head and slightly small features. Give them one signature item that reads at thumbnail size (a coloured cap, a jacket). The camera is always on their side, and they are never mocked.
 - **The antagonist** (a caricature): every grotesque feature goes to them and never to the lead. That means a huge lumpy head with tiny features crowded in the middle, jowls, a smug grin and a signature item of their own (a hard hat tipped back, a gold ring).
