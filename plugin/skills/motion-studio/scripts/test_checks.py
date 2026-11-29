@@ -228,6 +228,8 @@ class PartialRender(unittest.TestCase):
             longform.write_manifest(film, tl, parts, 1.0)
             new = copy.deepcopy(tl); new["cues"][1]["t"] = 12.5; new["segments"][2]["data"] = {"x": 1}
             longform.partial_problems(film, new, parts, ["c"], 1.0, ranges)          # c's own cue moved: fine
+            tl2 = dict(new, script_sha="after-the-edit")                             # script.json edited for c only
+            longform.partial_problems(film, tl2, parts, ["c"], 1.0, ranges)
             other = copy.deepcopy(new); other["cues"][0]["t"] = 1.5
             with self.assertRaises(SystemExit) as e:
                 longform.partial_problems(film, other, parts, ["c"], 1.0, ranges)
