@@ -53,6 +53,13 @@ motion over one still is the panel's "fx" layer (longform.md). After the crop, a
 percent) of its base frame is snapped to that exact size, since the crop can round one pixel differently; a bigger
 difference is listed in review.tsv. Low scores are not re-rolled, since each try is a
 Codex call and the test suggests a re-roll rarely holds still either.
+References on an edit: "refs": ["s12", {"image": "s12", "what": "the zero-turn mower"}, "path/to.png"] attaches each
+after the base (an earlier shot's id uses its finished still) and the prompt names it by number as a reference for that
+thing only: match its shape, proportions, colour and parts, in the base's style, and take nothing else from it. Use it for
+machine and prop continuity across films (a Short's still drawn to match the long-form's mower). Codex takes 5 images,
+so at most 4 refs. A ref not found stops that shot like a missing base. Trade-off: each image adds to the call, and a
+reference drawn in another style can still pull the edit toward it; say "what" so the prompt scopes it. Lawn care
+Shorts, 2026-11-30: without it the mower took two redraw rounds from written descriptions.
 Altered states: "paste": [x0, y0, x1, y1] (fractions of the frame) or true on an edit keeps only the part of the edit that
 changed inside that box and lays it over the base frame (alt_paste.py: mean RGB difference over 28, grown and feathered by
 1.2% of the width), so the rest of the drawing is the base byte for byte and a cut between states doesn't jitter. The mask
@@ -403,6 +410,14 @@ def shot_problems(shots, cfg):
         if "paste" in x and (not x.get("change") or not paste_box(x)):
             out.append(f'{i}: "paste" goes on an edit (a shot with "change") and is true or [x0, y0, x1, y1] as fractions '
                        "of the frame, x0 < x1 and y0 < y1")
+        if x.get("refs") is not None:
+            items = ref_items(x)
+            if not x.get("change"):
+                out.append(f'{i}: "refs" go on an edit (a shot with "change"); a new still takes "style_refs" or a "photo"')
+            elif not isinstance(x["refs"], list) or len(items) != len(x["refs"]) or any(not img for img, _ in items):
+                out.append(f'{i}: "refs" is a list of shot ids or PNG paths, or {{"image": ..., "what": "the thing to match"}}')
+            elif 1 + len(items) > MAX_IMAGES:
+                out.append(f"{i}: {1 + len(items)} images attached (the base and {len(items)} refs); codex takes at most {MAX_IMAGES}")
         if aspect_of(x, cfg) not in ASPECTS:
             out.append(f'{i}: "aspect" is "{aspect_of(x, cfg)}"; use "landscape" or "portrait"')
         n = (1 if x.get("photo") or x.get("blockout") else 0) + len(refs_of(x, cfg))   # a plain shot sends refs only
@@ -411,10 +426,42 @@ def shot_problems(shots, cfg):
     return out
 
 
+def ref_items(shot):
+    """An edit's "refs" as (image, what) pairs: an image is an earlier shot's id or a PNG path, and "what" names the
+    thing in it to match ("the zero-turn mower"); a bare string has no "what"."""
+    out = []
+    for r in (shot or {}).get("refs") or []:
+        if isinstance(r, str):
+            out.append((r, ""))
+        elif isinstance(r, dict):
+            out.append((r.get("image") or "", str(r.get("what") or "").strip()))
+    return out
+
+
+def ref_paths(shot, out):
+    """The files for an edit's refs, in order: an earlier shot's finished still (cropped, as it will be seen), else its
+    original, else the path as given. "" for one not found."""
+    res = []
+    for img, _ in ref_items(shot):
+        cand = [os.path.join(out, f"{img}.png"), os.path.join(out, "originals", f"{img}.png"), img, os.path.join(out, img)]
+        res.append(next((c for c in cand if img and os.path.isfile(c)), ""))
+    return res
+
+
 def ask_edit(shot, faceless, w=1536, h=1024, cast=""):
+    refs = ref_items(shot)
     parts = ["Edit the attached picture. Keep it the same picture: the same composition, camera angle, framing, people, "
              "objects, colours, line work and light, everything in the same place. Change only this: "
              + shot["change"].strip().rstrip(".") + "."]
+    if refs:
+        # the picture to edit is image 1 and keeps the model's extra fidelity; each reference is named by number and
+        # by what to take from it (the OpenAI image guide), so its layout and style don't leak into the edit
+        parts[0] = parts[0].replace("Edit the attached picture.", "Edit image 1.")
+        for i, (_, what) in enumerate(refs, 2):
+            thing = what or "the object it shows"
+            parts.append(f"Image {i} is a reference for {thing} only: where {thing} appears, draw it to match image {i} "
+                         f"in shape, proportions, colour and parts, in image 1's drawing style. Take nothing else from image "
+                         f"{i}: not its layout, camera, background, style or other objects.")
     if cast:
         parts.append(cast)
     parts.append(f"Make exactly one image, {orient(w, h)}, {w}x{h}, the same size as the attached picture, and save it as "
@@ -662,6 +709,12 @@ def main():
                 # --image=<path> as one argument: codex's -i takes any number of files, so a prompt after "-i <path>" was
                 # read as a second image and codex exited with "No prompt provided via stdin" (22 of 22 edits, 2026-11-25)
                 prompt, extra = ask_edit(s, faceless, bw, bh, cast_sentence(cfg, s)), [f"--image={os.path.abspath(base)}"]
+                rp = ref_paths(s, a.out)
+                if "" in rp:
+                    gone = [img for (img, _), p in zip(ref_items(s), rp) if not p]
+                    failed.append(s["id"]); review.append((s["id"], f"reference {', '.join(gone)} not found (run its shot first, or fix the path)"))
+                    print(f"{s['id']}: reference not found"); continue
+                extra += [f"--image={os.path.abspath(p)}" for p in rp]
             elif s.get("photo"):
                 refs = refs_of(s, cfg)
                 prompt = ask_photo(s, cfg.get("style", ""), faceless, scalecheck.scale_sentence(s, sizes), refs, *aw, cast_sentence(cfg, s))
