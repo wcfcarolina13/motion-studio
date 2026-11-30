@@ -581,9 +581,9 @@ def panel_list(film, sc, problems=None):
         p = panels.setdefault(img, {"image": img, "beats": [], "shot": d.get("shot"), "char_in_frame": d.get("char_in_frame", []),
                                     "flashback": bool(d.get("flashback")), "prompt": d.get("prompt", ""), "seed": d.get("seed"),
                                     "refs": d.get("refs", []), "plate": d.get("plate"), "size": d.get("size"),
-                                    "props": d.get("props", [])})
+                                    "props": d.get("props", []), "photo": d.get("photo")})
         p["beats"].append(s["id"])
-        for k in ("prompt", "refs", "plate", "size", "props"):
+        for k in ("prompt", "refs", "plate", "size", "props", "photo"):
             if d.get(k) and not p[k]:
                 p[k] = d[k]
     return list(panels.values())
@@ -606,6 +606,7 @@ def cmd_panels(a):
         unknown = [k for k in p.get("props") or [] if k not in sizes]
         if unknown:
             problems.append(f"{p['image']}: props with no entry in \"sizes\": {', '.join(unknown)}")
+        problems += [f"{p['image']}: {x}" for x in panelqa.interior_problems(p)]
         p["scale"] = scalecheck.scale_sentence(p, sizes)
         p["prompt"] = scalecheck.with_scale(p["prompt"], p["scale"])
         if p["exists"]:

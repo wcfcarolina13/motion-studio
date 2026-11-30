@@ -1051,6 +1051,20 @@ class CodexEdit(unittest.TestCase):
         self.assertIn('loose: say who is in the picture', probs[0]); self.assertIn('odd: the words name "Andrew"', probs[1])
         self.assertEqual(codex_stills.cast_problems(cfg["shots"][:3], {"shots": cfg["shots"]}), [])   # no cast, no rule
 
+    def test_vehicle_interior_needs_viewpoint_and_photo(self):
+        # lawn care, 2026-11-29: a truck cab drawn with a bench seat in front of the dash
+        import panelqa
+        P = lambda p, **k: panelqa.interior_problems(dict(prompt=p, **k))
+        bad = P("Inside the truck cab, Andrew grips the steering wheel.")
+        self.assertTrue(bad); self.assertIn("say where the camera sits", bad[0]); self.assertIn("reference photo", bad[0])
+        self.assertIn("reference photo", P("From the driver's seat looking forward, the dashboard and the road.")[0])
+        self.assertNotIn("reference photo", (P("The dashboard, from the driver's seat.", photo="cab.jpg") or ["ok"])[0])
+        self.assertEqual(P("A view of the dashboard, over the driver's shoulder.", photo="cab.jpg"), [])
+        for fine in ("A mower loaded inside the truck bed.", "The truck parked by the lawn."):
+            self.assertEqual(P(fine), [], fine)
+        self.assertEqual(panelqa.interior_problems({"change": "the dashboard light is on"}), [])    # an edit keeps its base
+        self.assertTrue(any("REFUSED a vehicle interior" in w for _, ws in panelqa.lint([{"id": "c", "prompt": "Inside the van, a man at the steering wheel."}], route="codex") for w in ws))
+
     def test_frame_snaps_to_its_base_frame(self):
         # episode thread, 2026-11-27: a 1672x940 base came back cropped to 1671x940 and timeline stopped on
         # "flipbook frames differ in size"

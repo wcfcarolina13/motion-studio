@@ -569,6 +569,7 @@ def main():
             print(f"LINT {i}: {wtxt}")
     stop = [f'{x["id"]}: "{m}" {why}' for x in todo for m, why in panelqa.refused(x.get("prompt") or x.get("change") or "")]
     stop += shot_problems(todo, cfg) + cast_problems(todo, cfg)
+    stop += [f'{x["id"]}: {msg}' for x in todo for msg in panelqa.interior_problems(x)]
     # rule 16.1/16.3: a picture where sizes matter starts from a photo or a to-scale blockout, since the prompt alone
     # missed the size in the first real run; a warning, as the size sheet may list things that don't conflict
     for x in todo:

@@ -62,6 +62,37 @@ REFUSED = [
      "strips the door's hardware (the model drops the handle and latch); say what the door has instead, e.g. \"a gray "
      "pull handle and a red/green occupancy dot\", as the object sheet does"),
 ]
+# a vehicle's inside: the model has no idea where the camera sits in a cab, and drew a bench seat in front of the dash in
+# a lawn care still (owner's note, 2026-11-29). Such a still must say where the camera is and start from a photo of a
+# real cab (rule 16.1); interior_problems() stops a run without both.
+VEHICLE = r"(?:truck|pickup|car|van|suv|vehicle|tractor|cab|minivan|bus)"
+INTERIOR = re.compile(r"\b(?:inside|interior of)\s+(?:the |a |an |his |her |their |its )?(?:[\w-]+\s+){0,2}?" + VEHICLE + r"s?\b(?!\s+bed\b)"
+                      r"|\b" + VEHICLE + r"(?:'s)?\s+(?:cab\s+)?interior\b|\bcab interior\b|\b(?:dashboard|dash board|steering wheel|"
+                      r"driver'?s seat|passenger seat|front seat|back seat|bench seat|glove ?box|rear-?view mirror|cockpit)\b"
+                      r"|\bbehind the wheel\b", re.I)
+VIEWPOINT = re.compile(r"\b(?:from|seen from|camera (?:is |sits )?(?:in|on|at|behind))\s+(?:the |his |her |their )?"
+                       r"(?:driver'?s|passenger'?s?|back|rear|front)[- ](?:seat|bench)\b"
+                       r"|\bover the (?:driver'?s|passenger'?s) shoulder\b|\bfrom (?:the )?(?:back|rear) of the cab\b"
+                       r"|\bthrough the (?:windshield|windscreen|side window|driver'?s window|passenger window) from (?:inside|outside)\b"
+                       r"|\bfrom outside(?: the (?:truck|car|van|cab))?,? (?:looking )?(?:in|through)\b", re.I)
+
+
+def interior_problems(item):
+    """[problem] for a still drawn inside a vehicle (a cab, a dashboard, the driver's seat) whose prompt doesn't say
+    where the camera sits ("from the driver's seat looking forward", "over the passenger's shoulder") or that has no
+    reference photo of a real interior ("photo"). An edit of another still (a "change" with no "prompt") keeps its
+    base's layout and is left alone."""
+    p = item.get("prompt") or ""
+    m = INTERIOR.search(p)
+    if not m or (item.get("change") and not item.get("prompt")):
+        return []
+    miss = ([] if VIEWPOINT.search(p) else ["say where the camera sits (\"from the driver's seat looking forward\", \"over "
+                                            "the passenger's shoulder\", \"through the windshield from outside\")"]) + \
+           ([] if item.get("photo") else ["start from a reference photo of a real cab (\"photo\" plus \"photo_licence\")"])
+    return [f"a vehicle interior (\"{m.group(0)}\"): " + "; ".join(miss) + ". Without both the model invents the layout (a "
+            "bench seat in front of the dash, owner's note 2026-11-29)"] if miss else []
+
+
 XRAY_SAID = re.compile(r"\b(?:see[- ]through|x[- ]ray|cutaway|outline|transparent|ghost(?:ed)?)\b", re.I)
 MULTI = re.compile(r"\bwhile\b|\bthen\b|\bas (?:he|she|they)\b|\bidle\b", re.I)
 NEG = re.compile(r"\b(?:no|without|not|never|avoid|don't|doesn't|isn't)\s+[\w-]+", re.I)
@@ -177,6 +208,8 @@ def lint(items, boiler_re=None, route="klein"):
             w.append(f"\"{wg.group(0)}\": grounds are warm cream, not white (owner's rule); say \"warm cream paper\"")
         for m, why in refused(p):
             w.append(f"REFUSED \"{m}\": {why}")
+        for x in interior_problems(it):
+            w.append("REFUSED " + x)
         if w:
             out.append((it.get("id"), w))
     return out
