@@ -1051,6 +1051,34 @@ class CodexEdit(unittest.TestCase):
             self.assertIn("a2\tresized 768x512", rv); self.assertIn("z\tedit base nope not found", rv)
 
 
+    def test_edit_refs_attach_after_the_base(self):
+        # lawn care Shorts, 2026-11-30: no way to show the long-form's mower when editing a Short's still, so its
+        # continuity came from words alone and took two redraw rounds
+        with tempfile.TemporaryDirectory() as d:
+            from PIL import Image
+            Image.new("RGB", (64, 36), "red").save(f"{d}/mower.png")
+            shots = {"style": "ink.", "shots": [
+                {"id": "a", "prompt": "A yard."},
+                {"id": "a2", "edit_from": "a", "change": "a mower sits on the lawn",
+                 "refs": [{"image": f"{d}/mower.png", "what": "the zero-turn mower"}, "a"]},
+                {"id": "a3", "edit_from": "a", "change": "rain", "refs": ["nope"]}]}
+            r = self.run_it(d, "1536x1024 1536x1024", "", shots=shots)
+            self.assertEqual(r.returncode, 3, r.stdout + r.stderr)          # a3's ref is missing; a and a2 landed
+            argv = Path(d, "n.argv").read_text().splitlines()[1].split()
+            imgs = [x for x in argv if x.startswith("--image=")]
+            self.assertEqual(imgs, [f"--image={d}/out/originals/a.png", f"--image={d}/mower.png", f"--image={d}/out/a.png"])
+            pr = Path(d, "n.prompts").read_text().splitlines()[1]
+            self.assertIn("Edit image 1.", pr)
+            self.assertIn("Image 2 is a reference for the zero-turn mower only", pr)
+            self.assertIn("Image 3 is a reference for the object it shows only", pr)
+            self.assertIn("a3\treference nope not found", Path(d, "out", "review.tsv").read_text())
+        import codex_stills
+        probs = codex_stills.shot_problems([{"id": "n", "prompt": "x", "refs": ["a"]},
+                                            {"id": "m", "edit_from": "a", "change": "x", "refs": "a"},
+                                            {"id": "k", "edit_from": "a", "change": "x", "refs": ["a"] * 5},
+                                            {"id": "ok", "edit_from": "a", "change": "x", "refs": ["a"] * 4}], {})
+        self.assertEqual([x.split(":")[0] for x in probs], ["n", "m", "k"], probs)
+
     def test_paste_keeps_the_base_outside_the_change(self):
         # lawn care round 5, 2026-11-30: a Codex edit redraws the whole texture, so the cut between states jittered
         import numpy as np, codex_stills, alt_paste
