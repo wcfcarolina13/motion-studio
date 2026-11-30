@@ -2214,6 +2214,22 @@ class BlankProps(unittest.TestCase):
                                                                     "screen": {"quad": q, "frame": 5, "lines": ["x"]}}}
         self.assertIn("from 0 to 1", longform.screen_spans(bad, [])[0])
 
+    def test_screen_across_several_frames(self):
+        # Survive Year 1 lawn r5, 2026-11-30: lettering re-landed with a fade on every cut between two states of one still
+        import longform
+        q = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.3], [0.1, 0.3]]
+        seg = {"id": "p", "type": "panel", "t0": 0, "t1": 6,
+               "data": {"frames": ["a.png", {"image": "b.png", "t": 2.0}, {"image": "c.png", "t": 4.0}],
+                        "flips": [[0, 0], [2.0, 1], [4.0, 2]],
+                        "screen": [{"quad": q, "frame": [1, 2], "lines": [{"text": "$1,200", "at": "twelve", "t": 3.0}]}]}}
+        self.assertEqual(longform.screen_spans(seg, []), [])
+        self.assertEqual(seg["data"]["screen"][0]["spans"], [[2.0, 6]])
+        seg["data"]["screen"][0]["frame"] = [0, 2]
+        self.assertEqual(longform.screen_spans(seg, []), [])
+        self.assertEqual(seg["data"]["screen"][0]["spans"], [[0, 2.0], [4.0, 6]])
+        seg["data"]["screen"][0]["frame"] = [1, 7]
+        self.assertIn("or a list of them", longform.screen_spans(seg, [])[0])
+
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_frame_screen_camera_and_whip_in_the_page(self):
         import json, longform, render

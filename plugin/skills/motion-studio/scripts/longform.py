@@ -3082,12 +3082,19 @@ def screen_spans(seg, cues):
             continue
         name = f"{seg['id']}: screen" + (f" {j}" if isinstance(scr, list) else "")
         if "frame" in sc:
+            # a list of frames ([2, 3]): one screen across several drawings of the same prop (altered states of one still),
+            # so its lettering holds through the cut between them instead of landing again on each drawing (owner's
+            # review of Survive Year 1 lawn r5, 2026-11-30: a 0.2 s lettering fade on every state cut)
             k, n = sc["frame"], len(d.get("frames") or [])
+            ks = k if isinstance(k, list) and k else [k]
             if not n:
                 out.append(f"{name} names frame {k}, but the panel has no flipbook \"frames\""); continue
-            if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k < n:
-                out.append(f"{name}: \"frame\" must be a whole number from 0 to {n - 1} (an index into data.frames)"); continue
-            spans = frame_spans(seg, k)
+            if any(not isinstance(x, int) or isinstance(x, bool) or not 0 <= x < n for x in ks):
+                out.append(f"{name}: \"frame\" must be a whole number from 0 to {n - 1} (an index into data.frames), or a list of them"); continue
+            spans = []
+            for a, b in sorted(sp for x in ks for sp in frame_spans(seg, x)):
+                if spans and a <= spans[-1][1] + 1e-6: spans[-1][1] = max(spans[-1][1], b)
+                else: spans.append([a, b])
             if not spans:
                 out.append(f"{name}: frame {k} never shows in this segment, so its writing never would"); continue
         else:
