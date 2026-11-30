@@ -342,7 +342,26 @@ def gate_real_assets(film, segs, step):
 # re-render. "anticipate": figures lean back before a big pose change, overshoot and settle (figure.js F.at; 2026-10-25).
 # "map_drift": a map camera pushes in slowly across every hold instead of sitting still (mapscene.js; 2026-11-25)
 # "stat_drift": a stat scene rises slowly from its count on, so a long stat never holds still (longform.html; 2026-11-25)
-ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True}
+# "callouts": false refuses panel callout cards; figures are lettered onto a drawn prop with a panel screen instead (the
+# owner found callout boxes "plastered-on", and on 2026-11-30: no callout boxes anywhere)
+ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True, "callouts": False}
+
+
+def callouts_on(film, sc):
+    """Whether this film may use panel callout cards: script.json "callouts", else engine.json, else yes (films made
+    before 2026-11-30 keep theirs; `init` writes false for new ones)."""
+    eng = film / "engine.json"
+    eng = json.loads(eng.read_text()) if eng.exists() else {}
+    return bool(sc.get("callouts", eng.get("callouts", True)))
+
+
+def callout_problems(film, sc, segs):
+    """One line per panel that carries callout cards in a film where they are off."""
+    if callouts_on(film, sc):
+        return []
+    return [f"{s['id']}: {len((s.get('data') or {})['callouts'])} callout card(s) on a film with callouts off: letter the "
+            "figures onto a drawn prop with a panel screen (longform.md Panel screens), or set \"callouts\": true in script.json"
+            for s in segs if s.get("type") == "panel" and (s.get("data") or {}).get("callouts")]
 CAPTION_STYLES = ("pages", "chunk")
 SCREEN_FONTS = {"caslon": "LibreCaslonText.ttf", "marker": "PermanentMarker-Regular.ttf", "elite": "SpecialElite-Regular.ttf",
                 "anton": "Anton-Regular.ttf", "nunito": "Nunito.ttf"}
@@ -1146,6 +1165,7 @@ def cmd_timeline(a):
                 seg["data"] = dict(seg["data"], image=cap["file"], iw=iw, ih=ih, url=cap.get("url", ""))
                 seg.setdefault("source", cap.get("credit") or re.sub(r"^https?://(www\.)?([^/]+).*", r"\2", cap.get("url", "")))
         resolve_cues(seg.get("data", {}), seg.get("words"), seg, problems, cues)
+        problems += callout_problems(film, sc, [seg])
         if seg.get("type") == "panel" and (seg.get("data") or {}).get("callouts") and seg["data"].get("image"):
             # the still's quiet map, for callouts placed "auto" (deadspace.py; longform.md Panel callouts)
             import deadspace
@@ -3082,12 +3102,19 @@ def screen_spans(seg, cues):
             continue
         name = f"{seg['id']}: screen" + (f" {j}" if isinstance(scr, list) else "")
         if "frame" in sc:
+            # a list of frames ([2, 3]): one screen across several drawings of the same prop (altered states of one still),
+            # so its lettering holds through the cut between them instead of landing again on each drawing (owner's
+            # review of Survive Year 1 lawn r5, 2026-11-30: a 0.2 s lettering fade on every state cut)
             k, n = sc["frame"], len(d.get("frames") or [])
+            ks = k if isinstance(k, list) and k else [k]
             if not n:
                 out.append(f"{name} names frame {k}, but the panel has no flipbook \"frames\""); continue
-            if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k < n:
-                out.append(f"{name}: \"frame\" must be a whole number from 0 to {n - 1} (an index into data.frames)"); continue
-            spans = frame_spans(seg, k)
+            if any(not isinstance(x, int) or isinstance(x, bool) or not 0 <= x < n for x in ks):
+                out.append(f"{name}: \"frame\" must be a whole number from 0 to {n - 1} (an index into data.frames), or a list of them"); continue
+            spans = []
+            for a, b in sorted(sp for x in ks for sp in frame_spans(seg, x)):
+                if spans and a <= spans[-1][1] + 1e-6: spans[-1][1] = max(spans[-1][1], b)
+                else: spans.append([a, b])
             if not spans:
                 out.append(f"{name}: frame {k} never shows in this segment, so its writing never would"); continue
         else:
@@ -3992,19 +4019,64 @@ def _pngs(pngs, w, h):
     return list(np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3))
 
 
-def text_contrast(film, sheet, floor, samples=3):
+CHECK_KEEP = 40        # earlier check reports kept in review/check-history/
+
+
+def write_check_txt(film, text):
+    """review/check.txt is the latest check; each run is also kept as review/check-history/check-<UTC time>.txt (the
+    newest CHECK_KEEP), so two runs can be compared. check overwrote its one report, and the lawn care rounds had to
+    copy it by hand before each run (2026-11-30)."""
+    import datetime
+    rv = film / "review"
+    rv.mkdir(exist_ok=True)
+    (rv / "check.txt").write_text(text)
+    hist = rv / "check-history"
+    hist.mkdir(exist_ok=True)
+    dest = hist / f"check-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f')}.txt"   # sorts by time
+    dest.write_text(text)
+    for old in sorted(hist.glob("check-*.txt"))[:-CHECK_KEEP]:
+        old.unlink()
+    return dest
+
+
+def contrast_moments(b, seg, whips, samples):
+    """When to measure a block: `samples` moments spread over its hold, kept inside its segment (0.05 s after the cut
+    in, 0.1 s before the cut out) and off any whip (a blurred pan between flipbook frames). The hold is read off
+    sampled frames, so it can run a step past the segment's cut; a moment there measured text that was no longer drawn
+    (1.0:1), and one on a whip measured the blur (1.7-2.1:1): 21 false flags on the lawn care film (2026-11-30)."""
+    lo, hi = b["t"], b["t"] + max(0.0, b["hold"] - 0.05)
+    if seg:
+        lo, hi = max(lo, seg["t0"] + 0.05), min(hi, seg["t1"] - 0.1)
+    if hi < lo:
+        return []
+    ts = [lo + (hi - lo) * k / max(1, samples - 1) for k in range(samples)] if samples > 1 else [lo]
+    out = []
+    for t in ts:
+        w = next((w for w in whips if w["t0"] - 0.05 <= t <= w["t1"] + 0.05), None)
+        if w:
+            t = w["t1"] + 0.06 if w["t1"] + 0.06 <= hi else w["t0"] - 0.06 if w["t0"] - 0.06 >= lo else None
+        if t is not None and all(abs(t - x) > 1e-3 for x in out):
+            out.append(t)
+    return out
+
+
+def text_contrast(film, sheet, floor, samples=3, segs=None):
     """Measure each block's contrast (readcheck.worst_contrast) at `samples` moments through its hold, and set its
     "contrast" (worst ratio seen), "contrast_t" (when) and "readable" (the hold times the share of measured moments at
     or above `floor`): text lost against its ground for part of its hold is readable only for the rest."""
     import readcheck
     import render
+    by_id = {s["id"]: s for s in segs or []}
     with render.Film(film) as f:
+        whips = f.page.evaluate("window.STUDIO.whips || []")
         for b in sheet:
             if b["t"] is None or b["hold"] <= 0:
                 b["contrast"] = None
                 continue
-            span = max(0.0, b["hold"] - 0.05)
-            ts = [b["t"] + span * k / max(1, samples - 1) for k in range(samples)] if samples > 1 else [b["t"]]
+            ts = contrast_moments(b, by_id.get(b["seg"]), whips, samples)
+            if not ts:
+                b["contrast"] = None
+                continue
             worst, when, ok, seen = None, None, 0, 0
             # a moment mid-fade measures the fade, not the colours (chart labels at 1.0-2.6:1 and map tags on their exit,
             # Survive Year 1, 2026-11-27), so it is left out like a moment the text wasn't found. Text that is never drawn
@@ -4751,16 +4823,17 @@ def cmd_tsheet(a):
     print(film / "review" / name)
 
 
-def deadspace_flags(rows):
+def deadspace_flags(rows, callouts=True):
     out = []
+    how = ("put it in the shot with a panel callout (longform.md Panel callouts; `deadspace` lists ready ones)" if callouts
+           else "letter it onto a drawn prop in the shot with a panel screen (callouts are off for this film)")
     for r in rows:
         rg, todo = r["region"], [c for c in r["candidates"] if not c["shown"]]
         if r["opt_out"] or not rg or not todo or rg["px"][0] < DEADSPACE_ROOM[0] or rg["px"][1] < DEADSPACE_ROOM[1]:
             continue
         what = ", ".join(f"\"{c.get('value') or c.get('text')}\"" for c in todo[:3])
         out.append(f"{r['id']}: dead space ({rg['px'][0]}x{rg['px'][1]} px of quiet picture around {rg['pos']}) while the voice says "
-                   f"{what}: put it in the shot with a panel callout (longform.md Panel callouts; `deadspace` lists ready ones), "
-                   f"or set \"deadspace\": \"<why>\" on the beat")
+                   f"{what}: {how}, or set \"deadspace\": \"<why>\" on the beat")
     return out
 
 
@@ -4822,16 +4895,22 @@ def _check(a, film):
     problems = page_gate(film, None)
     if problems:
         write_gate(film, False, len(problems))
-        (film / "review" / "check.txt").write_text(f"page: {len(problems)} problem(s)\n" + "\n".join(problems) + "\n")
+        write_check_txt(film, f"page: {len(problems)} problem(s)\n" + "\n".join(problems) + "\n")
         raise SystemExit(f"check stopped: the page is not clean ({len(problems)} problem(s)):\n" + "\n".join(problems))
     # AI tells in anything said or shown fail the check, and render waits (owner, 2026-11-29: "make sure it's always
     # penalized for using this in any text we plan to display anywhere")
     tp = tell_problems(film, load_script(film))
     if tp:
         write_gate(film, False, len(tp))
-        (film / "review" / "check.txt").write_text(f"AI tells: {len(tp)}\n" + "\n".join(tp) + "\n")
+        write_check_txt(film, f"AI tells: {len(tp)}\n" + "\n".join(tp) + "\n")
         raise SystemExit(f"check stopped: {len(tp)} AI tell(s) in the words (tells.py); rewrite them, or list a phrase that must "
                          "stay in script.json \"allow_tells\":\n" + "\n".join(tp))
+    # a callout card on a film with callouts off fails the check the same way (owner, 2026-11-30: no callout boxes)
+    cp = callout_problems(film, load_script(film), segs)
+    if cp:
+        write_gate(film, False, len(cp))
+        write_check_txt(film, f"callout cards: {len(cp)}\n" + "\n".join(cp) + "\n")
+        raise SystemExit(f"check stopped: {len(cp)} panel(s) with callout cards on a film with callouts off:\n" + "\n".join(cp))
     flags += draft_stills(film, segs)
     aline, aflags = alignment_flags(film, load_script(film))
     if aline:
@@ -4865,7 +4944,7 @@ def _check(a, film):
     # dead space: room in a still while the voice says something worth showing, and nothing showing it
     if a.deadspace:
         ds = deadspace_scan(film, segs, load_script(film))
-        dflags = deadspace_flags(ds)
+        dflags = deadspace_flags(ds, callouts_on(film, load_script(film)))
         report.append(f"dead space: {len(dflags)} of {len(ds)} panel beat(s) have quiet room and a number, quote or source not in the shot")
         flags += dflags
     # spoken numbers: each amount on screen at its word, and counter changes cued to words
@@ -5092,7 +5171,7 @@ def _check(a, film):
         sheet = text_holds(samples, total, ends, a.text_step)
         if a.contrast > 0:
             flags += palette_warnings(tl.get("palette"), a.contrast)
-            text_contrast(film, sheet, a.contrast)
+            text_contrast(film, sheet, a.contrast, segs=segs)
             low = [x for x in sheet if x.get("contrast") is not None and x["contrast"] < a.contrast]
             report.append(f"text contrast: {len(low)} block(s) under {a.contrast:g}:1 against the pixels behind them")
             for x in low:
@@ -5143,7 +5222,7 @@ def _check(a, film):
     print(f"\n{len(flags)} flag(s)" + (":" if flags else ""))
     for f in flags:
         print("FLAG:", f)
-    (film / "review" / "check.txt").write_text("\n".join(report + [""] + ["FLAG: " + f for f in flags]) + "\n")
+    write_check_txt(film, "\n".join(report + [""] + ["FLAG: " + f for f in flags]) + "\n")
     write_gate(film, True, len(flags))
 
 
