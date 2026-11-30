@@ -53,6 +53,12 @@ motion over one still is the panel's "fx" layer (longform.md). After the crop, a
 percent) of its base frame is snapped to that exact size, since the crop can round one pixel differently; a bigger
 difference is listed in review.tsv. Low scores are not re-rolled, since each try is a
 Codex call and the test suggests a re-roll rarely holds still either.
+Altered states: "paste": [x0, y0, x1, y1] (fractions of the frame) or true on an edit keeps only the part of the edit that
+changed inside that box and lays it over the base frame (alt_paste.py: mean RGB difference over 28, grown and feathered by
+1.2% of the width), so the rest of the drawing is the base byte for byte and a cut between states doesn't jitter. The mask
+goes to <out>/masks/ and the share taken from the edit to review.tsv; a share of 0 means the edit changed nothing visible.
+Trade-off: a change drawn fainter than the threshold is dropped, and texture drift inside the box comes along, so keep the
+box tight. Lawn care round 5 (2026-11-30).
 
 How to redraw (picture-truth.md rule 16, 2026-11-27): a shot with "photo": path and "photo_licence" restyles that real
 photo, keeping its layout and changing setting, light and style (a photo with no licence recorded stops the run). A
@@ -394,6 +400,9 @@ def shot_problems(shots, cfg):
                        "edit (rule 16.2): the whole frame is redrawn and other parts change")
         if x.get("change") and len([t for t in re.split(r"(?<=[.;!?])\s+", x["change"].strip()) if t.strip()]) > 1:
             out.append(f"{i}: one change per edit (rule 16.2); split it into one shot per change")
+        if "paste" in x and (not x.get("change") or not paste_box(x)):
+            out.append(f'{i}: "paste" goes on an edit (a shot with "change") and is true or [x0, y0, x1, y1] as fractions '
+                       "of the frame, x0 < x1 and y0 < y1")
         if aspect_of(x, cfg) not in ASPECTS:
             out.append(f'{i}: "aspect" is "{aspect_of(x, cfg)}"; use "landscape" or "portrait"')
         n = (1 if x.get("photo") or x.get("blockout") else 0) + len(refs_of(x, cfg))   # a plain shot sends refs only
@@ -463,6 +472,45 @@ def snap_to(dst, frame):
     im.convert("RGB").resize((fw, fh), Image.LANCZOS).save(tmp, format="PNG", pnginfo=info)
     os.replace(tmp, dst)
     return f"snapped {w}x{h} to its base frame's {fw}x{fh}"
+
+
+def paste_box(shot):
+    """An edit's "paste" as a box (x0, y0, x1, y1, fractions of the frame), or None: true is the whole frame."""
+    p = (shot or {}).get("paste")
+    if p is True:
+        return (0.0, 0.0, 1.0, 1.0)
+    if isinstance(p, (list, tuple)) and len(p) == 4 and all(isinstance(v, (int, float)) for v in p) \
+            and 0 <= p[0] < p[2] <= 1 and 0 <= p[1] < p[3] <= 1:
+        return tuple(float(v) for v in p)
+    return None
+
+
+def paste_change(shot, dst, frame, out):
+    """For an edit with "paste": lay only the changed patch of dst inside the box over its base frame (alt_paste.py),
+    keeping dst's PNG text, so everything outside the change is the base drawing byte for byte. Returns a note, or None
+    when the shot has no "paste" or the sizes differ (snap_to has already listed that)."""
+    box = paste_box(shot)
+    if not box:
+        return None
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    import alt_paste
+    with Image.open(frame) as f, Image.open(dst) as d:
+        if f.size != d.size:
+            return None
+        text = dict(d.text or {})
+    share = alt_paste.paste(frame, dst, dst + ".paste.png", box, masks=os.path.join(out, "masks"))
+    im = Image.open(dst + ".paste.png"); im.load()
+    info = PngInfo()
+    for k, v in text.items():
+        info.add_text(k, v)
+    info.add_text("motion-studio-paste", ",".join(f"{v:g}" for v in box))
+    im.save(dst + ".part", format="PNG", pnginfo=info)
+    os.replace(dst + ".part", dst); os.remove(dst + ".paste.png")
+    note = f"pasted the change onto its base: {share:.0%} of the box from the edit (mask in masks/)"
+    if share == 0:
+        note += "; nothing changed past the threshold, so this frame is its base: redo the edit or widen the box"
+    return note
 
 
 def crop_16x9(src, dst, original_rel):
@@ -704,7 +752,11 @@ def main():
                         review.append((s["id"], snapped))
                     k = likeness(base, src)
                     print(f"{s['id']}: likeness to its base {k:.2f}")
-                    if k < LIKENESS:
+                    pasted = paste_change(s, dst, frame_of(base, a.out), a.out)
+                    if pasted:
+                        print(f"{s['id']}: {pasted}")
+                        review.append((s["id"], pasted))
+                    elif k < LIKENESS:
                         review.append((s["id"], f"composition may have moved from its base (likeness {k:.2f}): look before using it as a frame"))
                 if v == "UNCLEAR":
                     review.append((s["id"], "face check unclear: look at it"))

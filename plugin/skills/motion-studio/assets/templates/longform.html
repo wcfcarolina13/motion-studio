@@ -2176,6 +2176,8 @@ B.panel = (s, g) => {
   const WHIP = 0.13;
   const whips = imgs.length > 1 ? flips.slice(1).filter(([, k]) => /^whip/.test(fobj[k].enter || "")).map(([ft, k]) => ({ t: ft, dir: fobj[k].enter === "whip-left" ? -1 : 1 })) : [];
   const whipAt = t => whips.find(w => t >= w.t - WHIP && t < w.t + WHIP);
+  // check's contrast sampler steps off these: a whip is a blur, not the text's ground (lawn care, 2026-11-30)
+  whips.forEach(w => (window.STUDIO.whips = window.STUDIO.whips || []).push({ seg: s.id, t0: w.t - WHIP, t1: w.t + WHIP }));
   const fz = d.freeze ? (d.freeze === true ? s.t1 - 0.6 : cueT(d.freeze, s.t1 - 0.6)) : null;
   const sh = d.shake ? { t: cueT(d.shake, s.t0), a: d.shake.amp || 14 } : null;
   // the camera as a pure function of t, also handed to check (STUDIO.panelCam), which predicts from it and the still how

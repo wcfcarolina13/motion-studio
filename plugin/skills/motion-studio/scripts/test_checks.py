@@ -333,6 +333,48 @@ class RenderWhatChanged(unittest.TestCase):
             self.assertIn("d: timing moved from d on", out); self.assertIn("1 of 4", out)
 
 
+class CheckSampling(unittest.TestCase):
+    # lawn care round 6, 2026-11-30: 21 contrast flags were all the sampler (a moment past the cut, or on a whip)
+    def test_contrast_moments_stay_in_the_segment_and_off_whips(self):
+        import longform
+        b = {"t": 10.0, "hold": 4.0}
+        seg = {"id": "s", "t0": 9.0, "t1": 13.5}
+        ts = longform.contrast_moments(b, seg, [], 3)
+        self.assertEqual(ts[0], 10.0); self.assertAlmostEqual(ts[-1], 13.4)            # not 13.95, past the cut
+        ts = longform.contrast_moments(b, seg, [{"t0": 11.57, "t1": 11.83}], 3)
+        self.assertTrue(all(not 11.52 <= t <= 11.88 for t in ts), ts)                    # stepped off the whip
+        self.assertEqual(len(ts), 3)
+        self.assertEqual(longform.contrast_moments({"t": 13.45, "hold": 0.5}, seg, [], 3), [])   # nothing left inside
+
+    def test_check_keeps_earlier_reports(self):
+        import longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            longform.write_check_txt(film, "run one\n"); longform.write_check_txt(film, "run two\n")
+            self.assertEqual((film / "review" / "check.txt").read_text(), "run two\n")
+            hist = sorted((film / "review" / "check-history").glob("check-*.txt"))
+            self.assertEqual([h.read_text() for h in hist], ["run one\n", "run two\n"])
+
+
+class CalloutsOff(unittest.TestCase):
+    def test_callout_cards_refused_where_the_film_turns_them_off(self):
+        # owner, 2026-11-30 (lawn care round 6): no floating callout boxes; every figure is lettered on a drawn prop
+        import longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            segs = [{"id": "s1", "type": "panel", "data": {"image": "a.png", "callouts": [{"kind": "stat", "value": "$4"}]}},
+                    {"id": "s2", "type": "panel", "data": {"image": "a.png", "screen": {"quad": [[0, 0], [1, 0], [1, 1], [0, 1]]}}}]
+            self.assertEqual(longform.callout_problems(film, {}, segs), [])            # an older film keeps its callouts
+            (film / "engine.json").write_text(json.dumps(longform.ENGINE_DEFAULTS))  # what init writes now
+            p = longform.callout_problems(film, {}, segs)
+            self.assertEqual(len(p), 1); self.assertIn("s1: 1 callout card(s)", p[0]); self.assertIn("panel screen", p[0])
+            self.assertEqual(longform.callout_problems(film, {"callouts": True}, segs), [])   # script.json opts back in
+            row = {"id": "s1", "opt_out": False, "region": {"px": [600, 400], "pos": "left"},
+                   "candidates": [{"value": "$4", "shown": False}]}
+            self.assertIn("drawn prop", longform.deadspace_flags([row], callouts=False)[0])
+            self.assertIn("panel callout", longform.deadspace_flags([row])[0])
+
+
 class CutawayAndCallouts(unittest.TestCase):
     def test_callout_landings_are_allowed_hits(self):
         # Survive Year 1 v41a, 2026-11-29: a stat callout with a point leader landing on "haulers" was final's last pop
@@ -1008,6 +1050,36 @@ class CodexEdit(unittest.TestCase):
             rv = Path(d, "out", "review.tsv").read_text()
             self.assertIn("a2\tresized 768x512", rv); self.assertIn("z\tedit base nope not found", rv)
 
+
+    def test_paste_keeps_the_base_outside_the_change(self):
+        # lawn care round 5, 2026-11-30: a Codex edit redraws the whole texture, so the cut between states jittered
+        import numpy as np, codex_stills, alt_paste
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            rng = np.random.default_rng(1)
+            base = rng.integers(90, 160, (90, 160, 3), dtype=np.uint8)
+            edit = (base.astype(int) + rng.integers(-12, 13, base.shape)).clip(0, 255).astype(np.uint8)   # texture drift
+            edit[30:50, 100:130] = 10                                                                       # the change
+            edit[5:15, 5:20] = 250                                                                          # outside the box
+            Image.fromarray(base).save(f"{d}/base.png"); Image.fromarray(edit).save(f"{d}/edit.png")
+            share = alt_paste.paste(f"{d}/base.png", f"{d}/edit.png", f"{d}/out.png", (0.5, 0.2, 1, 0.8), masks=f"{d}/m")
+            out = np.asarray(Image.open(f"{d}/out.png"))
+            self.assertTrue((out[:, :70] == base[:, :70]).all())          # outside the box: the base, byte for byte
+            self.assertTrue((out[35:45, 105:125] < 40).all())             # the change came over
+            self.assertTrue((out[70:85, 140:155] == base[70:85, 140:155]).all())   # drift under the threshold stayed off
+            self.assertTrue(0 < share < 0.5, share); self.assertTrue(Path(d, "m", "out-mask.png").exists())
+            # codex_stills: "paste" on an edit pastes after the crop, keeps the PNG text and says how much it took
+            Image.fromarray(edit).save(f"{d}/dst.png", pnginfo=__import__("PIL.PngImagePlugin", fromlist=["x"]).PngInfo())
+            codex_stills.stamp(f"{d}/dst.png", "motion-studio-original", "originals/a2.png")
+            note = codex_stills.paste_change({"id": "a2", "change": "x", "paste": [0.5, 0.2, 1, 0.8]}, f"{d}/dst.png", f"{d}/base.png", d)
+            self.assertIn("pasted the change", note)
+            im = Image.open(f"{d}/dst.png")
+            self.assertEqual(im.text["motion-studio-original"], "originals/a2.png"); self.assertEqual(im.text["motion-studio-paste"], "0.5,0.2,1,0.8")
+            self.assertIsNone(codex_stills.paste_change({"id": "a3", "change": "x"}, f"{d}/dst.png", f"{d}/base.png", d))
+            probs = codex_stills.shot_problems([{"id": "p1", "prompt": "a", "paste": True},
+                                                {"id": "p2", "edit_from": "a", "change": "b", "paste": [0.6, 0, 0.4, 1]},
+                                                {"id": "p3", "edit_from": "a", "change": "b", "paste": True}], {})
+            self.assertEqual([x.split(":")[0] for x in probs], ["p1", "p2"], probs)
 
     def test_cast_and_props_in_every_prompt(self):
         # Survive Year 1, 2026-11-28: edits without the lead's description came back with strangers and a blue truck
