@@ -46,6 +46,40 @@ Every specimen is one of our own frames, never a frame from a reference video. S
 
 ## Studied, not built
 
+### Cut-open backyard diorama (studied 2026-11-30, first priority)
+
+The owner picked this one first (2026-11-30). The five formats below come after it.
+
+Source: a public 3D Short shared on X by @theoardley (2026-11-20), made by another creator. The study used a 24 s excerpt at 1008x1152 (X's crop), one frame a second, and a local Whisper transcript. Neon (Gemini 4 Neon in Antigravity) ran the measurements, and Claude rechecked the pace, caption positions and the story timings against the frames. The study, its scripts and its annotated crops are kept outside the repo (`experiments/style-study-cutaway/study.md`) because they hold the source's frames. Nothing from the source's set, signs or wording goes into a build.
+
+- **What it is:** one continuous 3D take of a fixed house and lawn, with the yard in front cut open like a cake on a single front plane. A calm, fast narrator builds an everyday thing (a pool, a road, a pond) one problem at a time, and each try, failure and fix happens inside the same hole. It has semi-real lighting (soft sun shadows, a hazy sky, matte bumpy surfaces), a small hard-hat worker, and props that swap per stage, such as soil clods, water, a concrete shell, cracks and a rebar grid.
+- **Measured:**
+  - **Pace:** about 4.4 words a second, with no pause over 0.4 s.
+  - **Cuts and camera:** no hard cuts. The camera drifts slowly while a step is explained, pushes in on the fix, and jumps back to the wide shot in about 0.3 s between loops.
+  - **Sound:** no music bed, only the voice and timed effects, at about -15 LUFS. Neon's identification of individual effects is unverified.
+  - **Captions:** one word at a time, white with a thick black outline and a soft shadow, centred at about 73% of the frame height. A yellow number callout ("= N things") sits at about 27%, with white force arrows inside the hole.
+  - **Story:** loops of try, fail, then fix and name the fix, at about 11 to 12 s per loop. That gives four or five loops in a 60 s Short, and every loop ends on a visible change.
+- **Reuses:**
+  - Engine: the `set3d` segment and its three.js r159 (MIT), `window.seek(t)` rendering, Kokoro word timings for the captions, the yellow-callout idea from panel callouts, and the mix.
+  - Story grammar: the odd-act story template's "every sentence is a visible action" rule applies here too.
+- **New work (Route A, in the engine):**
+  - A PBR light mode for `set3d`: standard materials, soft sun shadows and a CC0 sky or HDRI from Poly Haven.
+  - A cutaway builder: a soil block with a turf cap, topsoil walls, a warm subsoil face and a dark section rim, with stage geometry driven by time (dig depth, water level and tint, shell, cracks, mesh, debris).
+  - Procedural bump maps, or CC0 textures from ambientCG.
+  - Our own house, trees and worker, from Kenney or Quaternius (CC0) kits or our own geometry.
+  - A camera path helper for drifts, push-ins, holds and the 0.3 s pull-back.
+  - A one-word caption preset in an OFL rounded face (Fredoka or Baloo 2).
+- **Route B, Blender:** Blender 5.1 is installed on the Mac (GPL as a tool; renders are ours). It would get closer to the look, with true boolean cuts, better corner shading and refractive water. It would also be a second 3D pipeline with no browser scrub preview and a Python API that shifts between versions.
+- **Fit:** "how things are built" and "why it fails" explainers, strongest as explainer-channel Shorts. The try, fail, fix loop is the format; the backyard is one set among many (Neon's study names roads, ponds and foundations).
+- **Trade-off:** Route A keeps one engine, previews in the browser and renders fast. Neon estimates 2 to 4 minutes for a 60 s Short on the M2 Pro, which is unmeasured. It will look a step plainer than the original, mostly in deep corners and in the water. Route B looks closer but costs a new pipeline. The format is also widely copied, so ours needs its own house, palette and worker to read as ours.
+- **Build order (Route A):**
+  1. A PBR and sky preset for `set3d`.
+  2. The cutaway builder, with water as layered translucent planes.
+  3. Our own set and worker.
+  4. The camera helper and the force arrows.
+  5. The caption and callout presets.
+  6. A 20 to 25 s test with two loops, with its frames under the reference's to compare light, sky share and caption size before going further.
+
 ### Five Shorts formats from one X article (2026-11-27)
 
 Source: an X article by @theoardley, "i turned 5 of the biggest video formats on YouTube into Claude prompts", posted 2026-11-27 and read on the Mac through fxtwitter the same day. Only the article's text came through. Its frames, its clips and its five prompt boxes did not, and the prompts carry no licence, so we don't use them. Each entry below comes from the article's description and has not been measured against the original channel yet. The author tested every prompt on one Windows PC with an NVIDIA card and never on a Mac.
