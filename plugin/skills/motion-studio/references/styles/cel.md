@@ -110,6 +110,10 @@ Trade-offs of the candidate:
 - Dropping the margin rule brings back the risk of cut-off heads and tags. Each shot then needs its own safe-area line, and the edge check has to catch it.
 - A grotesque antagonist needs a real role in the story. Adding one only for the look reads as forced.
 
+Test results (2026-12-01, the same seven prompts in five models; sheets in `review/style-origin/sheets/`): ChatGPT images through Codex came closest to the origin. MOSS-Image was the best open model, but it drew garbled text on one prop. Nano Banana got the mood and kept generic faces. ERNIE-Image got the mood and slipped on details. GLM-Image was the weakest. Two lessons for prompts:
+- Neon's prompts end in "ZERO text, letters, numbers", and GLM-Image drew the word ZERO. Say what the surface has ("a plain cream tag"), never a shouted negative (picture-truth.md rule 14).
+- Without the margin rule, ChatGPT images cropped Andrew's head off the top of the frame twice, and every full-body view on the new cast sheets lost the top of the head. A shot whose figure acts needs "his whole head and cap inside the frame".
+
 ## What's enforced, and what isn't
 
 - Enforced: codex_stills refuses a `"write_on"` that isn't a list of names. The cue checks cover screen lines. The finish and the chunk captions are validated by `timeline`.
