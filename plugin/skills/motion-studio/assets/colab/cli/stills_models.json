@@ -89,7 +89,8 @@
     "vae": "fp32"
    },
    "reset_scheduler": true,
-   "generator": "cpu"
+   "generator": "cpu",
+   "bakeoff": "L4 2026-12-01 (lawn origin-style test, 7 shots, same prompts as ChatGPT images): about 224 s a still, peak 15.9 GB with model offload. Closest open model to ChatGPT images on cel light, caricature and texture; drew garbled text on one prop (b015), so check every still for stray text."
   },
   "glm-image": {
    "repo": "zai-org/GLM-Image",
@@ -122,7 +123,8 @@
     "use_pe": false
    },
    "negative": false,
-   "note": "8B DiT, released 2026-04. Card settings: 50 steps, guidance 4. use_pe (its prompt enhancer) is off, so our prompt reaches the model unchanged; the trade-off is that the card's samples were made with it on. Not yet measured on our L4."
+   "note": "8B DiT, released 2026-04. Card settings: 50 steps, guidance 4. use_pe (its prompt enhancer) is off, so our prompt reaches the model unchanged; the trade-off is that the card's samples were made with it on. Not yet measured on our L4.",
+   "bakeoff": "L4 2026-12-01 (same test): 275-340 s a still, peak 16.8 GB with model offload. Mood and light right; weaker on details (a crouching pose, a clipboard for a folder) and plainer faces."
   }
  },
  "excluded": {
