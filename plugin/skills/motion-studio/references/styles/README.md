@@ -14,6 +14,36 @@ Every style follows the same rules. We reverse-engineer from frames of public vi
 | Paper cutouts in toon-lit 3D sets (2.5D) | `set3d.md` | a `set3d` segment |
 | Sprite stacks: pixel props that turn | `sprite-stacks.md` | props in a canvas-drawn pixel film |
 
+## Which style for which format
+
+Pick the style from the format and the stream first, then read its reference. "Used in" is what has shipped or been boarded; "fits" is a recommendation that no film has tested yet. Formats and safe areas are in `formats.md`.
+
+| Style | Long-form 16:9 | Short 9:16 | Feed 4:5 | Used in | Fits best | Weak for |
+|---|---|---|---|---|---|---|
+| Hand-inked cartoon cel | Yes: both Survive Year 1 episodes | Yes: native portrait stills (`"aspect": "portrait"`) | Untested | Shoestring FYI, Survive Year 1 (porta-potty, lawn care) and its Shorts | Money stories with people, trades and physical props; a lead against a caricatured antagonist | Abstract topics with nothing to hold (software, policy with no object) |
+| Engraved paper map with collage pieces | Yes: wide camera flights | Untested: tags sit at the 56 px floor, so a 9:16 map holds fewer at once | Untested | Map segments inside the porta-potty long-form | Where a place carries the argument: counties, routes, states | Anything without geography |
+| Collage house style (tags, marker ink, paint on stills) | Yes | Untested | Untested | Survive Year 1 long-forms, over cel stills and maps | Tying stills, maps and HUD numbers into one hand | Use on its own: it is a layer over another style, not a look by itself |
+| Paper cutouts in toon-lit 3D sets (2.5D) | Built, not yet used in a film (35° lens) | Built, not yet used in a film (58° lens) | Untested | None yet | Fast acted Shorts with many cheap camera cuts | Hero close-ups: cutouts are flat and turn side-on |
+| Sprite stacks | In a pixel film only | In a pixel film only | In a pixel film only | `examples/stack/` only | Turning pixel props inside a canvas-drawn pixel film | Any non-pixel look |
+
+K-factory's drama panels are a separate route (`longform.md`, "panel" and "Gemini route"), not a style in this catalogue yet. Longtok has no house style here yet either.
+
+## Specimens
+
+Every specimen is one of our own frames, never a frame from a reference video. Sources are listed so each can be traced to its film.
+
+| Style | 16:9 long-form | 9:16 Short | Cast sheet | Palette |
+|---|---|---|---|---|
+| Cel | ![cel 16:9](images/cel/sample-16x9-longform.jpg) | ![cel 9:16](images/cel/sample-9x16-short.jpg) | ![antagonist](images/cel/cast-sheet-antagonist.jpg) ![lead](images/cel/cast-sheet-lead.jpg) | ![cel palette](images/cel/palette-strip.jpg) |
+| Map | ![map 16:9](images/maps/sample-16x9-longform.jpg) | none yet | not used (cut-outs, no recurring cast) | ![map palette](images/maps/palette-strip.jpg) |
+| Collage | ![collage 16:9](images/collage/sample-16x9-longform.jpg) | none yet | not used | uses the map palette |
+| 3D sets, sprite stacks | none yet | none yet | `longform.py cast-sheet` draws one per film | in `set3d.md`, `sprite-stacks.md` |
+
+- Cel 16:9 and collage 16:9: frames at 27 s and 205.2 s of the porta-potty film (`experiments/survive-year-1-cel/film/out/film.mp4`, ChatGPT image stills via Codex, lettered by the engine).
+- Cel 9:16: `survive-year-1-cel/shorts-cut/portrait-stills/d009.png`. Cast sheets: `survive-year-1-cel/cast/cast_contractor.png` and `cast_owner.png`.
+- Map 16:9: 82 s of the same film (Natural Earth, public domain). Palette strips are drawn from the hex values in `cel.md` and `maps.md`.
+- When a film first ships a style in a new format, add its frame here in the same turn. Keep each image under about 300 KB (JPEG, 1280 px wide or 720 px for 9:16).
+
 ## Studied, not built
 
 ### Five Shorts formats from one X article (2026-11-27)
