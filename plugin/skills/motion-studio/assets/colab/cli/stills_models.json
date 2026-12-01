@@ -106,7 +106,8 @@
     "guidance_scale": 1.5
    },
    "negative": false,
-   "note": "16B: a 9B autoregressive planner (GlmImageForConditionalGeneration) plus a 7B diffusion decoder. Call settings from the model card (50 steps, guidance 1.5); width and height must be multiples of 32. Released 2026-01. Not yet measured on our L4."
+   "note": "16B: a 9B autoregressive planner (GlmImageForConditionalGeneration) plus a 7B diffusion decoder. Call settings from the model card (50 steps, guidance 1.5); width and height must be multiples of 32. Released 2026-01. Not yet measured on our L4.",
+   "bakeoff": "L4 2026-12-01 (lawn origin-style test, same prompts): 264-351 s a still, peak 19.0 GB with model offload. Weakest of the three open models: bright generic cartoon, ignored the night and shadow lines, drew the word ZERO from the prompt's own 'ZERO text' line, and changed objects (a pen writing on a sheet, a ride-on lawn tractor)."
   },
   "ernie-image": {
    "repo": "baidu/ERNIE-Image",
