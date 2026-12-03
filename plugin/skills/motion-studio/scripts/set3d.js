@@ -164,11 +164,160 @@
   const inkMat = ink => INK_MAT || (INK_MAT = new T.MeshBasicMaterial({ color: new T.Color(ink), side: T.BackSide }));
   const OUT = 0.022;     // outline thickness, metres: an inverted hull, scaled per axis so the line is even on every face
 
-  // a set piece: {shape: box|cyl|cone|sphere|plane|disc, at: [x, y, z] (base centre for box/cyl/cone), size: [w, h, d]
-  // (cyl/cone: [diameter, h]; sphere: [diameter]; plane: [w, h], disc: [diameter]), color: palette key or #hex,
-  // rot: degrees about y (or [x, y, z]), outline: false, glow: true (unlit, for lamps and screens), shadow: false,
+  // ── glTF 2.0 binary (.glb) prop loader (MIT, zero external deps) ─────────────────────────────────────────────────
+  const glbCache = new Map(), pending = [];
+  S3.ready = () => Promise.all(pending);
+  const GLB_COMP = { 5120: [Int8Array, 1], 5121: [Uint8Array, 1], 5122: [Int16Array, 2], 5123: [Uint16Array, 2], 5125: [Uint32Array, 4], 5126: [Float32Array, 4] };
+  const GLB_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+  const GLB_GET = { 5120: "getInt8", 5121: "getUint8", 5122: "getInt16", 5123: "getUint16", 5125: "getUint32", 5126: "getFloat32" };
+
+  function loadGlbBytes(url) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, true);
+      xhr.responseType = "arraybuffer";
+      xhr.onload = () => (xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) && xhr.response
+        ? resolve(xhr.response) : reject(new Error("HTTP " + xhr.status));
+      xhr.onerror = () => reject(new Error("network or file read error"));
+      xhr.send();
+    });
+  }
+
+  function parseGlb(buf) {
+    if (!buf || buf.byteLength < 20) throw new Error("truncated glb");
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) throw new Error("not glTF 2.0 binary");
+    let off = 12, gltf = null, binOff = 0, binLen = 0;
+    while (off + 8 <= buf.byteLength) {
+      const clen = dv.getUint32(off, true), ctype = dv.getUint32(off + 4, true);
+      if (ctype === 0x4e4f534a) gltf = JSON.parse(new TextDecoder("utf-8").decode(new Uint8Array(buf, off + 8, clen)));
+      else if (ctype === 0x004e4942) { binOff = off + 8; binLen = clen; }
+      off += 8 + clen;
+    }
+    if (!gltf) throw new Error("missing glTF JSON chunk");
+    const readAcc = idx => {
+      const acc = gltf.accessors[idx], bv = gltf.bufferViews[acc.bufferView];
+      const [Ctor, bsz] = GLB_COMP[acc.componentType] || [], comps = GLB_SIZE[acc.type];
+      if (!Ctor || !comps) throw new Error("unsupported accessor " + acc.type + "/" + acc.componentType);
+      const start = binOff + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+      const elemBytes = comps * bsz, stride = bv.byteStride || elemBytes;
+      if (start + (acc.count ? (acc.count - 1) * stride + elemBytes : 0) > binOff + binLen) throw new Error("accessor out of bounds");
+      if (stride === elemBytes && start % bsz === 0) return new Ctor(buf.slice(start, start + acc.count * elemBytes));
+      const out = new Ctor(acc.count * comps), get = GLB_GET[acc.componentType];
+      for (let i = 0; i < acc.count; i++) {
+        const base = start + i * stride;
+        for (let k = 0; k < comps; k++) out[i * comps + k] = dv[get](base + k * bsz, true);
+      }
+      return out;
+    };
+    const parts = [], nodes = gltf.nodes || [], meshes = gltf.meshes || [], mats0 = gltf.materials || [];
+    const roots = (gltf.scenes && gltf.scenes[gltf.scene || 0] && gltf.scenes[gltf.scene || 0].nodes) || (nodes.length ? [0] : []);
+    const walk = (ni, parentMat) => {
+      const n = nodes[ni]; if (!n) return;
+      const lm = new T.Matrix4();
+      if (n.matrix) lm.fromArray(n.matrix);
+      else lm.compose(
+        n.translation ? new T.Vector3(...n.translation) : new T.Vector3(),
+        n.rotation ? new T.Quaternion(...n.rotation) : new T.Quaternion(),
+        n.scale ? new T.Vector3(...n.scale) : new T.Vector3(1, 1, 1));
+      const wm = parentMat.clone().multiply(lm);
+      if (n.mesh != null && meshes[n.mesh]) {
+        for (const p of meshes[n.mesh].primitives || []) {
+          if (p.mode != null && p.mode !== 4) continue;
+          const pos = p.attributes && p.attributes.POSITION != null ? readAcc(p.attributes.POSITION) : null;
+          if (!pos) continue;
+          const geo = new T.BufferGeometry();
+          geo.setAttribute("position", new T.BufferAttribute(new Float32Array(pos), 3));
+          if (p.attributes.NORMAL != null) geo.setAttribute("normal", new T.BufferAttribute(new Float32Array(readAcc(p.attributes.NORMAL)), 3));
+          else geo.computeVertexNormals();
+          if (p.indices != null) geo.setIndex(new T.BufferAttribute(readAcc(p.indices), 1));
+          const m = p.material != null ? mats0[p.material] : null, matName = (m && m.name) || "";
+          const f = m && m.pbrMetallicRoughness && m.pbrMetallicRoughness.baseColorFactor;
+          const colorHex = f ? "#" + new T.Color().setRGB(f[0], f[1], f[2], T.LinearSRGBColorSpace).getHexString() : null;
+          parts.push({ geo, matrix: wm, matName, colorHex });
+        }
+      }
+      for (const ch of n.children || []) walk(ch, wm);
+    };
+    const ident = new T.Matrix4();
+    for (const r of roots) walk(r, ident);
+    return parts;
+  }
+
+  function loadGlb(url) {
+    if (!glbCache.has(url)) glbCache.set(url, loadGlbBytes(url).then(parseGlb));
+    return glbCache.get(url);
+  }
+
+  // Push each vertex along the averaged normal of coincident positions so sharp 90° edges keep closed ink seams.
+  function makeOutlineGeo(srcGeo, width) {
+    const g = srcGeo.clone();
+    if (!g.getAttribute("normal")) g.computeVertexNormals();
+    const pos = g.getAttribute("position"), norm = g.getAttribute("normal"), acc = new Map();
+    for (let i = 0; i < pos.count; i++) {
+      const k = Math.round(pos.getX(i) * 1e4) + "," + Math.round(pos.getY(i) * 1e4) + "," + Math.round(pos.getZ(i) * 1e4);
+      let s = acc.get(k);
+      if (!s) { s = [0, 0, 0]; acc.set(k, s); }
+      s[0] += norm.getX(i); s[1] += norm.getY(i); s[2] += norm.getZ(i);
+    }
+    for (let i = 0; i < pos.count; i++) {
+      const k = Math.round(pos.getX(i) * 1e4) + "," + Math.round(pos.getY(i) * 1e4) + "," + Math.round(pos.getZ(i) * 1e4);
+      const s = acc.get(k), len = Math.hypot(s[0], s[1], s[2]);
+      const nx = len > 1e-6 ? s[0] / len : norm.getX(i), ny = len > 1e-6 ? s[1] / len : norm.getY(i), nz = len > 1e-6 ? s[2] / len : norm.getZ(i);
+      pos.setXYZ(i, pos.getX(i) + nx * width, pos.getY(i) + ny * width, pos.getZ(i) + nz * width);
+    }
+    pos.needsUpdate = true;
+    return g;
+  }
+
+  // a set piece: {shape: box|cyl|cone|sphere|plane|disc|glb, at: [x, y, z] (base centre for box/cyl/cone/glb), size: [w, h, d]
+  // (cyl/cone: [diameter, h]; sphere: [diameter]; plane: [w, h], disc: [diameter]), src|glb: "props/item.glb",
+  // height|scale|colors: {matName: paletteKey|#hex}, rawOrigin: true, color: palette key or #hex,
+  // rot: degrees about y (or [x, y, z]), outline: false|metres, glow: true (unlit, for lamps and screens), shadow: false,
   // sway: degrees (rocks gently about its base), spin: degrees a second about y, drift: [vx, vz] m/s with wrap: [min, max] on x}
-  function piece(P, pal, ink) {
+  function piece(P, pal, ink, segId) {
+    const at = P.at || [0, 0, 0], r = Array.isArray(P.rot) ? P.rot : [0, P.rot || 0, 0];
+    if (P.shape === "glb" || P.glb) {
+      const g = new T.Group(), src = P.src || P.glb;
+      g.position.set(at[0], at[1] || 0, at[2] || 0);
+      g.rotation.set(r[0] * D, r[1] * D, r[2] * D);
+      g.userData = { P, base: g.rotation.clone(), at: at.slice() };
+      const p = loadGlb(src).then(parts => {
+        const holder = new T.Group(), scaler = new T.Group(), box = new T.Box3(), baked = [];
+        for (const pt of parts) {
+          const geo = pt.geo.clone().applyMatrix4(pt.matrix);
+          geo.computeBoundingBox();
+          if (geo.boundingBox) box.union(geo.boundingBox);
+          baked.push({ geo, matName: pt.matName, colorHex: pt.colorHex });
+        }
+        if (box.isEmpty()) return;
+        const bsz = box.getSize(new T.Vector3()), ctr = box.getCenter(new T.Vector3());
+        if (!P.rawOrigin) holder.position.set(-ctr.x, -box.min.y, -ctr.z);
+        let sc = [1, 1, 1];
+        if (typeof P.height === "number" && bsz.y > 1e-6) sc = [P.height / bsz.y, P.height / bsz.y, P.height / bsz.y];
+        else if (P.scale != null) sc = Array.isArray(P.scale) ? P.scale : [P.scale, P.scale, P.scale];
+        else if (P.size != null) sc = Array.isArray(P.size)
+          ? [bsz.x > 1e-6 ? P.size[0] / bsz.x : 1, bsz.y > 1e-6 ? P.size[1] / bsz.y : 1, bsz.z > 1e-6 ? P.size[2] / bsz.z : 1]
+          : [P.size, P.size, P.size];
+        scaler.scale.set(sc[0], sc[1], sc[2]);
+        const avgSc = Math.max((Math.abs(sc[0]) + Math.abs(sc[1]) + Math.abs(sc[2])) / 3, 1e-3);
+        const outW = (typeof P.outline === "number" ? P.outline : OUT) / avgSc;
+        for (const pt of baked) {
+          const ov = P.colors && pt.matName && P.colors[pt.matName];
+          const raw = P.color || ov || pt.colorHex || pal.wall;
+          const col = pal[raw] || raw;
+          const mesh = new T.Mesh(pt.geo, toon(col, P.glow));
+          mesh.castShadow = P.shadow !== false && !P.glow; mesh.receiveShadow = true;
+          holder.add(mesh);
+          if (P.outline !== false) holder.add(new T.Mesh(makeOutlineGeo(pt.geo, outW), inkMat(ink)));
+        }
+        scaler.add(holder); g.add(scaler);
+      }).catch(err => {
+        (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${segId || "set3d"}: set3d glb missing or unreadable: ${src} (${err && err.message || err})`);
+      });
+      pending.push(p);
+      return g;
+    }
     const col = pal[P.color] || P.color || pal.wall, sz = P.size || [1, 1, 1];
     let geo, scaleOut;
     switch (P.shape || "box") {
@@ -187,8 +336,8 @@
     mesh.castShadow = P.shadow !== false && !P.glow; mesh.receiveShadow = true; g.add(mesh);
     if (scaleOut && P.outline !== false) { const o = new T.Mesh(geo, inkMat(ink)); o.scale.set(...scaleOut);
       o.position.y = -OUT * (P.shape === "sphere" ? 1 : 1); g.add(o); }
-    const at = P.at || [0, 0, 0]; g.position.set(at[0], at[1] || 0, at[2] || 0);
-    const r = Array.isArray(P.rot) ? P.rot : [0, P.rot || 0, 0]; g.rotation.set(r[0] * D, r[1] * D, r[2] * D);
+    g.position.set(at[0], at[1] || 0, at[2] || 0);
+    g.rotation.set(r[0] * D, r[1] * D, r[2] * D);
     g.userData = { P, base: g.rotation.clone(), at: at.slice() };
     return g;
   }
@@ -277,7 +426,7 @@
     sun.position.set(Math.sin(az) * Math.cos(el) * 12, Math.sin(el) * 12, Math.cos(az) * Math.cos(el) * 12);
     sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.radius = 3;
     Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 40 }); scene.add(sun);
-    const pieces = [...(S3.SETS[d.set || "room"] || S3.SETS.room)(), ...(d.pieces || [])].map(P => { const g = piece(P, pal, ink); scene.add(g); return g; });
+    const pieces = [...(S3.SETS[d.set || "room"] || S3.SETS.room)(), ...(d.pieces || [])].map(P => { const g = piece(P, pal, ink, s.id); scene.add(g); return g; });
     // the cast: a canvas per cutout, redrawn each frame from its pose (cheap at 512 x 768), on a plane that turns about y
     // to face the camera (the paper always faces the lens, as in a model set shot with cutouts)
     const cast = {};

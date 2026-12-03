@@ -963,6 +963,110 @@ class Set3D(unittest.TestCase):
         self.assertEqual(longform.render_workers(tl3, "linux"), 4)
         self.assertEqual(longform.render_workers(tl2, "darwin"), 4)
 
+    @staticmethod
+    def _write_box_glb(path):
+        import json, struct
+        # 8 corners of a 0.8x1.2x0.6 box (offset at y in [2.0, 3.2] to also verify base-centre alignment)
+        pts = [(-0.4, 2.0, -0.3), (0.4, 2.0, -0.3), (0.4, 3.2, -0.3), (-0.4, 3.2, -0.3),
+               (-0.4, 2.0,  0.3), (0.4, 2.0,  0.3), (0.4, 3.2,  0.3), (-0.4, 3.2,  0.3)]
+        idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+               2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7]
+        pos_b = b"".join(struct.pack("<fff", *p) for p in pts)
+        idx_b = b"".join(struct.pack("<H", i) for i in idx)
+        bin_b = pos_b + idx_b
+        bin_b += b"\x00" * ((4 - len(bin_b) % 4) % 4)
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "name": "crate"}],
+            "materials": [{"name": "crate", "pbrMetallicRoughness": {"baseColorFactor": [0.85, 0.34, 0.23, 1.0]}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                 "min": [-0.4, 2.0, -0.3], "max": [0.4, 3.2, 0.3]},
+                {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"},
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b)},
+                {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(idx_b)},
+            ],
+            "buffers": [{"byteLength": len(bin_b)}],
+        }
+        jb = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+        jb += b" " * ((4 - len(jb) % 4) % 4)
+        total = 12 + 8 + len(jb) + 8 + len(bin_b)
+        glb = struct.pack("<III", 0x46546C67, 2, total) + struct.pack("<II", len(jb), 0x4E4F534A) + jb + struct.pack("<II", len(bin_b), 0x004E4942) + bin_b
+        Path(path).write_bytes(glb)
+
+    def test_glb_piece_helpers_and_validation(self):
+        import io, json, longform
+        from types import SimpleNamespace
+        from contextlib import redirect_stdout
+        d = {"pieces": [{"shape": "box", "at": [0, 0, 0]}, {"shape": "glb", "src": "props/a.glb"},
+                        {"glb": "props/b.glb"}, {"shape": "glb", "src": "props/a.glb"}]}
+        self.assertEqual(longform.set3d_glbs(d), ["props/a.glb", "props/b.glb"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            film, short = root / "long", root / "short"
+            longform.cmd_init(SimpleNamespace(film=str(film)))
+            (film / "script.json").write_text(json.dumps({
+                "title": "T", "segments": [
+                    {"id": "s1", "type": "set3d", "hold": 2.0,
+                     "data": {"set": "none", "pieces": [{"glb": "props/crate.glb", "at": [0, 0, 0]}],
+                              "cast": [{"id": "ada", "look": "ada", "at": [-1, 0]}],
+                              "camera": [{"shot": "wide"}]}}
+                ]
+            }))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                longform.cmd_timeline(SimpleNamespace(film=str(film), pad=0.45, lead=0.3, tail=1.5, transition_hold=0.0))
+            self.assertIn("PROBLEM: s1: set3d glb missing: props/crate.glb", buf.getvalue())
+            (film / "props").mkdir()
+            self._write_box_glb(film / "props" / "crate.glb")
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                longform.cmd_timeline(SimpleNamespace(film=str(film), pad=0.45, lead=0.3, tail=1.5, transition_hold=0.0))
+            self.assertNotIn("PROBLEM:", buf2.getvalue())
+            longform.cmd_short(SimpleNamespace(film=str(film), dest=str(short), first="s1", last="s1", title=None))
+            self.assertTrue((short / "props" / "crate.glb").is_file())
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_renders_glb_prop_in_chrome(self):
+        import io, json, longform, render
+        from PIL import Image
+        import numpy as np
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "props").mkdir()
+            self._write_box_glb(film / "props" / "crate.glb")
+            base_seg = {"id": "a", "type": "set3d", "t0": 0.0, "t1": 3.0,
+                        "data": {"set": "room", "cast": [{"id": "ada", "look": "ada", "at": [-1.4, 0]}],
+                                 "camera": [{"pos": [0, 1.4, 4.5], "look": [0, 0.9, 0]}]}}
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 3.0, "segments": [base_seg]}) + ";\n")
+            with render.Film(film) as f:
+                png_empty = f.shot(0.5)
+                self.assertFalse(f.errors)
+            prop_seg = {"id": "a", "type": "set3d", "t0": 0.0, "t1": 3.0,
+                        "data": {"set": "room",
+                                 "pieces": [{"shape": "glb", "src": "props/crate.glb", "at": [0.3, 0, 0], "height": 1.6}],
+                                 "cast": [{"id": "ada", "look": "ada", "at": [-1.4, 0]}],
+                                 "camera": [{"pos": [0, 1.4, 4.5], "look": [0, 0.9, 0]}]}}
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 3.0, "segments": [prop_seg]}) + ";\n")
+            with render.Film(film) as f:
+                self.assertFalse(f.studio.get("warnings"))
+                png_a = f.shot(0.5)
+                png_b = f.shot(0.5)
+                self.assertFalse(f.errors)
+            self.assertEqual(png_a, png_b)
+            im0 = np.asarray(Image.open(io.BytesIO(png_empty)).convert("RGB"), dtype=np.int16)
+            im1 = np.asarray(Image.open(io.BytesIO(png_a)).convert("RGB"), dtype=np.int16)
+            diff_ratio = np.mean(np.abs(im1 - im0).max(axis=2) > 20)
+            self.assertGreater(diff_ratio, 0.02)
+
 
 class Flipbook(unittest.TestCase):
     def seg(self, **d):

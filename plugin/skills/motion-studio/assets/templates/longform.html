@@ -2499,7 +2499,7 @@ void vig;
 window.STUDIO.ready = Promise.all([...new Set(PANEL_IMAGES.concat(MAP ? MAP.images : []).filter(Boolean))].map(src => {
   const im = new Image(); im.src = src;
   return im.decode().catch(() => { (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`panel image missing or unreadable: ${src}`); });
-}).concat(MAP ? [MAP.ready] : []));
+}).concat(MAP ? [MAP.ready] : []).concat(window.S3 && window.S3.ready ? [window.S3.ready()] : []));
 
 // the source line and the chapter label, as runs of segments that show the same words: each run fades in over 0.35 s
 // from its first segment's start and out over the 0.2 s before the next run (0.3 s after the last segment). Set in one
