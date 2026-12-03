@@ -1,8 +1,8 @@
 # set3d: paper cutouts in toon-lit 3D sets (2.5D)
 
-A `set3d` segment stands flat, code-drawn paper characters inside a small 3D set built from boxes, cylinders, cones and spheres, lit with a toon ramp and outlined in ink, and shoots it with a camera that cuts and moves on the narrator's words. It is the house version of the "2.5D stickman" genre: fast explainers where cheap characters act inside a model room. The method was reverse-engineered from a public description of how such videos are made (an X article on 2.5D stickman channels, caesarscales, 2026-11-24). No code, character or look was taken from it, and its kit shipped with no licence, so none of it is used. The cast, palette and sets here are motion-studio's own.
+A `set3d` segment stands flat, code-drawn paper characters inside a small 3D set built from primitives (`box`, `cyl`, `cone`, `sphere`, `plane`, `disc`) or imported `.glb` props, lit with a toon ramp and outlined in ink, and shoots it with a camera that cuts and moves on the narrator's words. It is the house version of the "2.5D stickman" genre: fast explainers where cheap characters act inside a model room. The method was reverse-engineered from a public description of how such videos are made (an X article on 2.5D stickman channels, caesarscales, 2026-11-24). No code, character or look was taken from it, and its kit shipped with no licence, so none of it is used. The cast, palette and sets here are motion-studio's own.
 
-Files: `scripts/set3d.js` (the scene), `scripts/three.min.js` (three.js r159, MIT, licence in `scripts/three.LICENSE`; its one deprecation `console.warn` is removed and nothing else changed). `longform.py init` copies both into the film.
+Files: `scripts/set3d.js` (the scene, including its pure-JS `.glb` loader), `scripts/three.min.js` (three.js r159, MIT, licence in `scripts/three.LICENSE`; its one deprecation `console.warn` is removed and nothing else changed). `longform.py init` copies both into the film.
 
 ## The method, step by step
 
@@ -26,7 +26,20 @@ Files: `scripts/set3d.js` (the scene), `scripts/three.min.js` (three.js r159, MI
 ```
 
 - **cast**: `id`; `look` is a pack character (`ada`, `bo`, `cy`, `dee`, `eli`) or an object of colours (`skin`, `hair`, `hairStyle`: bun, cap, curls, bob or crop, `cap`, `shirt`, `pants`, `shoes`, `tie`); `at` is `[x, z]` on the floor; `face` is `right` or `left`; `back: true` turns the figure away (a faceless hero); `talks: true` flaps the mouth on the segment's words; `pose` is the starting pose. A key takes `pose` (any figure.js pose: stand, relaxed, phone, read, worried, shocked, shrug, point, present, think, angry, happy, cheer, type, sit, sitphone, slump, realise, or a literal object of joint angles), `to: [x, z]` (walk there, at 1.4 m/s unless `walk` gives the seconds) and `face`. Poses blend with figure.js's anticipation and overshoot, an idle sway runs under every hold, and legs stride while walking. A pose name figure.js lacks is a LINT line on `stills`, `check` and `render`.
-- **pieces**: `{shape: box|cyl|cone|sphere|plane|disc, at: [x, y, z], size, color, rot, outline, glow, shadow, sway, spin, drift, wrap}`. `at` is the base centre; `size` is `[w, h, d]` (cyl and cone `[diameter, h]`, sphere `[diameter]`, plane `[w, h]`, disc `[diameter]`). `color` is a palette key or a hex. `glow: true` is unlit (lamps, screens, windows with light behind them). `sway` rocks a piece about its base in degrees, `spin` turns it in degrees a second, and `drift: [vx, vz]` with `wrap: [min, max]` moves it along x on a loop (clouds, cars).
+- **pieces**: `{shape: box|cyl|cone|sphere|plane|disc|glb, at: [x, y, z], size, color, rot, outline, glow, shadow, sway, spin, drift, wrap}`. `at` is the base centre; `size` is `[w, h, d]` (cyl and cone `[diameter, h]`, sphere `[diameter]`, plane `[w, h]`, disc `[diameter]`). `color` is a palette key or a hex. `glow: true` is unlit (lamps, screens, windows with light behind them). `sway` rocks a piece about its base in degrees, `spin` turns it in degrees a second, and `drift: [vx, vz]` with `wrap: [min, max]` moves it along x on a loop (clouds, cars).
+  - **`.glb` props**: `{"shape": "glb", "src": "props/vending.glb", ...}` (or shorthand `{"glb": "props/vending.glb", ...}`). By default the mesh is shifted so its bounding-box bottom centre sits at `at` (pass `"rawOrigin": true` to keep its native origin). Size defaults to native metres, or pass `"height": 1.85` (uniformly scales to that height), `"scale": 0.5` (or `[sx, sy, sz]`), or `"size": [w, h, d]`. Colours come from the `.glb`'s material `baseColorFactor` converted to `set3d`'s three-step toon shading, overridden by `"color"` (whole prop) or `"colors": {"<materialName>": "<paletteKey|#hex>"}`. Outlines use averaged vertex normals so sharp edges keep closed ink seams (`"outline": false` turns them off, or pass a thickness in metres).
+
+## Custom props with Forma (optional external CLI)
+
+For hard-surface props beyond primitives (vending machines, mowers, routers, vehicles, enclosures) or decimating CC0 meshes (Kenney, Quaternius, Poly Haven), [`forma-3d`](https://github.com/wrong-nebula/forma) generates watertight, named-material `.glb` files in milliseconds with zero GPU:
+
+```bash
+forma-3d eval --strict --scene --out props/vending.glb prop.forma
+```
+
+- **Licence boundary:** Forma is **GPL-3.0-or-later** (not MIT). Keep it strictly as an external CLI/MCP tool — **never vendor Forma code, WASM or JS into `motion-studio`**. Commercial use of the `.glb`, `.png` and `.svg` files it generates is unrestricted.
+- **Coordinate convention:** Forma is Z-up and maps `-Y` to glTF `+Z` (facing the `set3d` camera by default). Check `props/vending.glb` in a contact sheet (`stills --every 1`). (In `forma-3d` CLI v0.4.4, `--scene` exports all parts to `--out .glb`, while CLI `--render` / `--draw` draw only the last named part; use `exportScenePngBytes` / MCP `export` with `scene: true` for multi-part previews.)
+- **Decimating CC0 meshes:** `load("raw.glb") | decimate(0.35)` keeps WebGL tri counts low inside Chromium.
 - **camera**: shots frame the centre of `on` (one id, a list, or the whole cast when left out); `side: -1` mirrors the offset; `fov` overrides the angle (35° in 16:9, 58° in 9:16). `drift` on the data sets the hold drift in m/s (0.06; 0 holds still).
 - **light**: `{"az": 35, "el": 50, "warm": "#fff1dc"}`, the sun's direction in degrees and its colour.
 - **palette**: script.json `"set3d": {"palette": {...}}` overrides the pack's colours for the whole film; a segment's `data.palette` overrides it again.
@@ -64,5 +77,5 @@ A new shot is cheap here (one camera key), which is why set3d can run near the b
 
 - three.js toon lighting is simpler than Blender's EEVEE: no ambient occlusion and harder shadow edges. In return every engine check (pace, cues, motion, page errors, contact sheet) works on set3d exactly as on other scenes, with no second renderer, no GPU and no install.
 - Cutouts are flat cards that turn to face the camera. A camera that circles a character shows the same side view, as in the genre; there is no true front view.
-- Sets are primitives only, with no imported models, so objects stay simple and every size is explicit.
+- Sets default to primitives so every size stays explicit, while `.glb` pieces let you drop in watertight hard-surface props (from Forma or CC0 libraries) without textures or complex shader graphs.
 - Hands hold nothing yet; a prop is a set piece placed by the hand.

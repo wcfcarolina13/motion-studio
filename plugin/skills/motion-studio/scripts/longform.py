@@ -1257,6 +1257,11 @@ def cmd_timeline(a):
         tl["sizes"] = sc["sizes"]
     if sc.get("set3d"):                                 # the 2.5D pack's film-wide settings (palette), references/set3d.md
         tl["set3d"] = sc["set3d"]
+    for sg in segs:
+        if sg.get("type") == "set3d":
+            for src in set3d_glbs(sg.get("data")):
+                if not (film / src).exists():
+                    problems.append(f"{sg['id']}: set3d glb missing: {src}")
     problems += cutaway_problems(segs, sc.get("sizes") or {})
     for w in palette_warnings(tl["palette"]):
         print("WARN", w)
@@ -1355,6 +1360,12 @@ def cmd_short(a):
             if src and src.exists():
                 (dest / src.relative_to(film)).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest / src.relative_to(film))
+        if x.get("type") == "set3d":
+            for glb in set3d_glbs(x.get("data")):
+                src = film / glb
+                if src.exists():
+                    (dest / src.relative_to(film)).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dest / src.relative_to(film))
     out = {k: sc[k] for k in ("palette", "theme", "grade", "moods", "ui_sounds", "type_scale", "voice", "voices", "say", "set3d", "style", "paper_grain", "finish", "caption_style") if k in sc}
     out.update(title=a.title or sc["title"], format="9x16", captions=True,
                short_of={"film": os.path.relpath(film, dest), "from": a.first, "to": a.last}, segments=segs)
@@ -1499,6 +1510,17 @@ def cmd_stills(a):
 
 
 CAST_POSES = ("stand", "point", "present", "think", "shrug", "worried", "cheer", "happy")
+
+
+def set3d_glbs(d):
+    """Every unique .glb prop path named by a set3d segment's data.pieces, in order."""
+    seen, out = set(), []
+    for p in (d or {}).get("pieces") or []:
+        if isinstance(p, dict) and (p.get("shape") == "glb" or p.get("glb")):
+            src = p.get("src") or p.get("glb")
+            if src and src not in seen:
+                seen.add(src); out.append(src)
+    return out
 
 
 def set3d_cast(segs):
