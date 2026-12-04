@@ -13,6 +13,7 @@ Every style follows the same rules. We reverse-engineer from frames of public vi
 | Collage house style (tags, marker ink, paint on stills) | `longform.md`, "Collage style" | `"style": "collage"` in script.json |
 | Paper cutouts in toon-lit 3D sets (2.5D) | `set3d.md` | a `set3d` segment |
 | Sprite stacks: pixel props that turn | `sprite-stacks.md` | props in a canvas-drawn pixel film |
+| Cut-open backyard diorama (first test built 2026-12-04) | `set3d.md`, "Cut-open yard" | a `set3d` segment with `"render": "pbr"`, `"set": "yard"` and a `cutaway`; `"caption_style": "word"` |
 
 ## Which style for which format
 
@@ -47,6 +48,8 @@ Every specimen is one of our own frames, never a frame from a reference video. S
 ## Studied, not built
 
 ### Cut-open backyard diorama (studied 2026-11-30, first priority)
+
+**Built, first test (2026-12-04).** Route A is in the engine: `set3d` has a PBR mode with a hazy gradient sky, a `yard` set with our own house, a cutaway with eight timed stages, a hard-hat worker, force arrows and yellow callouts, and the one-word caption style. The test is a 22 s pond loop (dig, the water soaks away, shotcrete, the walls crack, rebar) voiced by Kokoro at 4.6 words a second. Put next to the reference frames, it matches the camera height and angle, the sky share, the caption and callout size and the story loop. The captions sit lower than the reference's when our 9:16 frame is cropped to its 1008x1152, because we don't know whether that size is the original or a crop. It still misses the reference's textured surfaces (gravel shell, clods of soil, rough lawn), the falling dirt during the dig, ambient occlusion in the corners, and refractive water, and the worker is plainer. It rendered 22 s in 1 min 45 s on the M2 Pro, so a 60 s Short is about 5 minutes. The rest of this entry is the study as written before the build.
 
 The owner picked this one first (2026-11-30). The five formats below come after it.
 

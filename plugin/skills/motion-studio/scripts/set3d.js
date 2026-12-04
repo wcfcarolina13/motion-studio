@@ -158,8 +158,23 @@
   const gradient = () => GRAD || (GRAD = (() => { const d = new Uint8Array([110, 180, 255]);
     const g = new T.DataTexture(d, 3, 1, T.RedFormat); g.minFilter = g.magFilter = T.NearestFilter; g.needsUpdate = true; return g; })());
   const mats = new Map();
-  const toon = (c, emissive) => { const k = c + (emissive ? "e" : ""); if (!mats.has(k)) mats.set(k, emissive
-      ? new T.MeshBasicMaterial({ color: new T.Color(c) }) : new T.MeshToonMaterial({ color: new T.Color(c), gradientMap: gradient() })); return mats.get(k); };
+  // PBR is the "pbr" render mode (data.render, the cutaway diorama look): matte standard materials with a fine
+  // procedural bump instead of the toon ramp, no ink outlines unless a piece asks for one. Set by S3.build per segment.
+  let PBR = false;
+  let NOISE = null;
+  const noise = () => NOISE || (NOISE = (() => { const n = 256, cv = document.createElement("canvas"); cv.width = cv.height = n;
+    const g = cv.getContext("2d"), im = g.createImageData(n, n), r = K.rng(11);
+    // two octaves of value noise: cells of 4 px and single pixels, so soil and grass read as grainy at any distance
+    const cell = Array.from({ length: (n / 4) * (n / 4) }, () => r());
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const v = Math.round(255 * (0.6 * cell[(y >> 2) * (n / 4) + (x >> 2)] + 0.4 * r()));
+      const i = (y * n + x) * 4; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+    g.putImageData(im, 0, 0); const tx = new T.CanvasTexture(cv); tx.wrapS = tx.wrapT = T.RepeatWrapping; tx.repeat.set(6, 6); return tx; })());
+  const toon = (c, emissive, o = {}) => { const k = c + (emissive ? "e" : "") + (PBR ? "p" + (o.rough ?? "") + "/" + (o.bump ?? "") + "/" + (o.opacity ?? "") : "");
+    if (!mats.has(k)) mats.set(k, emissive ? new T.MeshBasicMaterial({ color: new T.Color(c) })
+      : PBR ? new T.MeshStandardMaterial(Object.assign({ color: new T.Color(c), roughness: o.rough ?? 0.92, metalness: 0 },
+          o.bump ? { bumpMap: noise(), bumpScale: o.bump } : {},
+          o.opacity != null ? { transparent: true, opacity: o.opacity, depthWrite: false } : {}))
+      : new T.MeshToonMaterial({ color: new T.Color(c), gradientMap: gradient() })); return mats.get(k); };
   let INK_MAT = null;
   const inkMat = ink => INK_MAT || (INK_MAT = new T.MeshBasicMaterial({ color: new T.Color(ink), side: T.BackSide }));
   const OUT = 0.022;     // outline thickness, metres: an inverted hull, scaled per axis so the line is even on every face
@@ -270,7 +285,17 @@
     return g;
   }
 
-  // a set piece: {shape: box|cyl|cone|sphere|plane|disc|glb, at: [x, y, z] (base centre for box/cyl/cone/glb), size: [w, h, d]
+  // toon pieces are inked unless outline: false; PBR pieces only when they ask (outline: true or a thickness)
+  const inked = P => PBR ? (P.outline === true || typeof P.outline === "number") : P.outline !== false;
+  // a hip roof: eaves w x d at y = 0, a ridge along x at height h (a pyramid when d >= w)
+  function hipRoof(w, h, d) {
+    const r = Math.max(0, (w - d) / 2), v = [[-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2], [-r, h, 0], [r, h, 0]];
+    const f = [[3, 2, 5], [3, 5, 4], [1, 0, 4], [1, 4, 5], [0, 3, 4], [2, 1, 5]], a = [];
+    f.forEach(t => t.forEach(i => a.push(...v[i])));
+    const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(a, 3)); g.computeVertexNormals(); return g;
+  }
+
+  // a set piece: {shape: box|cyl|cone|sphere|plane|disc|hiproof|rock|glb, at: [x, y, z] (base centre for box/cyl/cone/glb), size: [w, h, d]
   // (cyl/cone: [diameter, h]; sphere: [diameter]; plane: [w, h], disc: [diameter]), src|glb: "props/item.glb",
   // height|scale|colors: {matName: paletteKey|#hex}, rawOrigin: true, color: palette key or #hex,
   // rot: degrees about y (or [x, y, z]), outline: false|metres, glow: true (unlit, for lamps and screens), shadow: false,
@@ -306,10 +331,10 @@
           const ov = P.colors && pt.matName && P.colors[pt.matName];
           const raw = P.color || ov || pt.colorHex || pal.wall;
           const col = pal[raw] || raw;
-          const mesh = new T.Mesh(pt.geo, toon(col, P.glow));
+          const mesh = new T.Mesh(pt.geo, toon(col, P.glow, P));
           mesh.castShadow = P.shadow !== false && !P.glow; mesh.receiveShadow = true;
           holder.add(mesh);
-          if (P.outline !== false) holder.add(new T.Mesh(makeOutlineGeo(pt.geo, outW), inkMat(ink)));
+          if (inked(P)) holder.add(new T.Mesh(makeOutlineGeo(pt.geo, outW), inkMat(ink)));
         }
         scaler.add(holder); g.add(scaler);
       }).catch(err => {
@@ -329,12 +354,14 @@
         scaleOut = Array(3).fill((sz[0] + 2 * OUT) / sz[0]); break;
       case "plane": geo = new T.PlaneGeometry(sz[0], sz[1]); geo.translate(0, sz[1] / 2, 0); scaleOut = null; break;
       case "disc": geo = new T.CircleGeometry(sz[0] / 2, 40); geo.rotateX(-Math.PI / 2); scaleOut = null; break;
+      case "hiproof": geo = hipRoof(sz[0], sz[1], sz[2]); scaleOut = null; break;      // [w, h, d]: a ridge along x, eaves all round
+      case "rock": geo = new T.IcosahedronGeometry(sz[0] / 2, 0); geo.translate(0, sz[0] / 2, 0); scaleOut = null; break;   // faceted, low poly
       default: geo = new T.BoxGeometry(sz[0], sz[1], sz[2]); geo.translate(0, sz[1] / 2, 0);
         scaleOut = [(sz[0] + 2 * OUT) / sz[0], (sz[1] + 2 * OUT) / sz[1], (sz[2] + 2 * OUT) / sz[2]];
     }
-    const g = new T.Group(), mesh = new T.Mesh(geo, toon(col, P.glow));
+    const g = new T.Group(), mesh = new T.Mesh(geo, toon(col, P.glow, P));
     mesh.castShadow = P.shadow !== false && !P.glow; mesh.receiveShadow = true; g.add(mesh);
-    if (scaleOut && P.outline !== false) { const o = new T.Mesh(geo, inkMat(ink)); o.scale.set(...scaleOut);
+    if (scaleOut && inked(P)) { const o = new T.Mesh(geo, inkMat(ink)); o.scale.set(...scaleOut);
       o.position.y = -OUT * (P.shape === "sphere" ? 1 : 1); g.add(o); }
     g.position.set(at[0], at[1] || 0, at[2] || 0);
     g.rotation.set(r[0] * D, r[1] * D, r[2] * D);
@@ -397,6 +424,186 @@
     none: () => [],
   };
 
+  // ── the yard (PBR): our own two-storey house behind a lawn, trees and shrubs. Built for the cutaway diorama, whose
+  // soil block is the lawn in front of it (data.cutaway), so the preset has no ground of its own near the camera ─────
+  S3.PALETTE_YARD = { skyTop: "#9fbfdc", skyHaze: "#e3e9ec", grass: "#5f8f3e", grassDark: "#4a7431", topsoil: "#4a3324",
+    subsoil: "#8a6142", rim: "#2e2018", concrete: "#a9a8a2", water: "#7fb8d6", mud: "#6b5a3a", rebar: "#8a4a2a",
+    siding: "#e8dcc4", sidingTrim: "#fbf6ea", roofTile: "#5a4a44", glassDark: "#5d7487", chimney: "#9c5b45", door: "#43515c",
+    trunk: "#5a4030", leafY: "#4f8a38", leafY2: "#679c45", pebble: "#b9b2a6", vest: "#f08a24", hat: "#f2c230", shirtW: "#3b6ea8",
+    pantsW: "#3a3a40", bootW: "#5a3d28", skinW: "#e2b48c", arrow: "#ffffff" };
+  const treeAt = (x, z, s, seed) => { const r = K.rng(seed), out = [{ shape: "cyl", at: [x, 0, z], size: [0.28 * s, 2.2 * s], color: "trunk", rough: 0.9 }];
+    for (let i = 0; i < 6; i++) out.push({ shape: "sphere", at: [x + (r() - 0.5) * 1.6 * s, (1.9 + r() * 1.3) * s, z + (r() - 0.5) * 1.2 * s],
+      size: [(1.3 + r() * 0.6) * s], color: i % 2 ? "leafY" : "leafY2", bump: 0.03, sway: 0.6 });
+    return out; };
+  S3.SETS.yard = () => {
+    const zH = -9, W = 10, Hh = 5.6, D2 = 6;    // the house: 10 m wide, two storeys, its back wall toward the horizon
+    const win = (x, y) => [{ shape: "box", at: [x, y - 0.06, zH + D2 / 2], size: [1.15, 1.42, 0.08], color: "sidingTrim" },
+                           { shape: "box", at: [x, y, zH + D2 / 2 + 0.03], size: [1.0, 1.3, 0.06], color: "glassDark", rough: 0.15 },
+                           { shape: "box", at: [x, y + 0.6, zH + D2 / 2 + 0.07], size: [0.04, 0.1, 0.02], color: "sidingTrim", outline: false }];
+    return [
+      { shape: "box", at: [0, 0, zH], size: [W, Hh, D2], color: "siding", bump: 0.006 },
+      { shape: "box", at: [0, 0, zH], size: [W + 0.1, 0.35, D2 + 0.1], color: "concrete", bump: 0.01 },
+      { shape: "hiproof", at: [0, Hh, zH], size: [W + 0.8, 2.6, D2 + 0.8], color: "roofTile", bump: 0.02 },
+      { shape: "box", at: [W / 2 - 1.8, Hh + 0.6, zH - 0.8], size: [0.7, 2.6, 0.7], color: "chimney", bump: 0.02 },
+      ...[-3.4, -1.15, 1.15, 3.4].flatMap(x => win(x, 3.6)),
+      ...win(-3.4, 1.0), ...win(3.4, 1.0),
+      { shape: "box", at: [0, 0.35, zH + D2 / 2 + 0.03], size: [2.4, 2.2, 0.06], color: "glassDark", rough: 0.15 },
+      { shape: "box", at: [0, 0.35, zH + D2 / 2], size: [2.6, 2.32, 0.05], color: "sidingTrim" },
+      ...[-4.6, -3.5, -2.4, 2.4, 3.5, 4.6].map(x => ({ shape: "sphere", at: [x, 0, zH + D2 / 2 + 0.5], size: [0.9], color: "leafY", bump: 0.03 })),
+      ...treeAt(-8.2, zH + 1, 1.25, 3), ...treeAt(8.6, zH + 2, 1.1, 5), ...treeAt(-15, zH - 6, 1.4, 7), ...treeAt(17, zH - 9, 1.5, 9),
+      ...[[-26, -30, 9, 7], [24, -34, 11, 8], [0, -48, 14, 9]].map(([x, z, w, h]) => ({ shape: "box", at: [x, 0, z], size: [w, h, 7], color: "siding", bump: 0.006 })),
+      ...[[-26, -30, 9, 7], [24, -34, 11, 8], [0, -48, 14, 9]].map(([x, z, w, h]) => ({ shape: "hiproof", at: [x, h, z], size: [w + 0.6, 2.4, 7.6], color: "roofTile" })),
+    ];
+  };
+
+  // ── the cutaway: the lawn as a soil block cut open on one front plane (z = front), with a pit whose cross-section is
+  // data.cutaway.profile, [[x, y], ...] from the left lip to the right lip (y <= 0, metres). Stages are keys
+  // {at|t, dig?, water?, mud?, shell?, rebar?, crack?, leak?, rubble?, over?: seconds}: each channel eases from its last
+  // value to the key's over `over` (default 0.8 s), so the whole build is a pure function of t ──────────────────────
+  const CHANNELS = ["dig", "water", "mud", "shell", "rebar", "crack", "leak", "rubble"];
+  // dig starts full (a pit already dug) unless a stage keys it, when it starts from untouched lawn
+  const chanAt = (keys, ch, t) => { let v = ch === "dig" && !keys.some(k => k.dig != null) ? 1 : 0, from = v;
+    for (const k of keys) { if (k[ch] == null) continue; if (t < k.t) break;
+      const u = K.eio(K.prog(t, k.t, k.t + (k.over ?? 0.8))); from = v; v = K.lerp(from, +k[ch], u); }
+    return v; };
+  function clipBelow(poly, y) {          // the part of a closed polygon under the line y (Sutherland-Hodgman, one edge)
+    const out = [];
+    for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length], ain = a[1] <= y, bin = b[1] <= y;
+      if (ain) out.push(a);
+      if (ain !== bin) { const u = (y - a[1]) / (b[1] - a[1]); out.push([a[0] + (b[0] - a[0]) * u, y]); } }
+    return out; }
+  const shapeOf = pts => { const sh = new T.Shape(); pts.forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1])); sh.closePath(); return sh; };
+  // a strip along a polyline on the plane z, w metres to its soil side (the right of travel, left to right)
+  function strip(pts, w, z, frac = 1) {
+    const segs = []; let L = 0; for (let i = 0; i + 1 < pts.length; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); segs.push(l); L += l; }
+    const a = [], stop = L * frac; let run = 0;
+    for (let i = 0; i + 1 < pts.length && run < stop; i++) {
+      const p = pts[i], q0 = pts[i + 1], u = Math.min(1, (stop - run) / segs[i]), q = [K.lerp(p[0], q0[0], u), K.lerp(p[1], q0[1], u)];
+      run += segs[i]; const dx = q0[0] - p[0], dy = q0[1] - p[1], l = Math.hypot(dx, dy) || 1, n = [dy / l * w, -dx / l * w];
+      const c = [[p[0], p[1]], [q[0], q[1]], [q[0] + n[0], q[1] + n[1]], [p[0] + n[0], p[1] + n[1]]];
+      [[0, 1, 2], [0, 2, 3]].forEach(t => t.forEach(j => a.push(c[j][0], c[j][1], z))); }
+    const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(a, 3)); g.computeVertexNormals(); return g; }
+  // the pit's inner surfaces: one quad per profile edge from the front plane back to zb, plus the back wall
+  function pitWalls(prof, zf, zb) {
+    const a = [];
+    for (let i = 0; i + 1 < prof.length; i++) { const p = prof[i], q = prof[i + 1];
+      const c = [[p[0], p[1], zf], [q[0], q[1], zf], [q[0], q[1], zb], [p[0], p[1], zb]];
+      [[0, 2, 1], [0, 3, 2]].forEach(t => t.forEach(j => a.push(...c[j]))); }
+    const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(a, 3)); g.computeVertexNormals();
+    const back = new T.ShapeGeometry(shapeOf(prof)); back.translate(0, 0, zb);
+    return [g, back]; }
+  S3.cutaway = (cfg, pal, sid) => {
+    const W = cfg.width ?? 60, Dp = cfg.depth ?? 14, zf = cfg.front ?? 2, zBack = cfg.back ?? -60, zp = cfg.pitBack ?? -2.5;
+    const prof0 = (cfg.profile || [[-3, 0], [-3, -1.2], [-0.5, -1.2], [2, -2.4], [3, -2.4], [3, 0]]).map(p => [p[0], Math.min(0, p[1])]);
+    const x0 = prof0[0][0], x1 = prof0[prof0.length - 1][0], minY = Math.min(...prof0.map(p => p[1]));
+    const keys = (cfg.stages || []).filter(k => k.t != null).sort((a, b) => a.t - b.t);
+    const root = new T.Group(), dyn = new T.Group(); root.add(dyn);
+    const M = (c, o) => toon(pal[c] || c, false, Object.assign({ rough: 0.95 }, o || {}));
+    const two = m => { const c = m.clone(); c.side = T.DoubleSide; return c; };   // strips are wound either way
+    // the lawn around the pit: left, right and behind it, to the horizon
+    const lawn = (xa, xb, za, zb2) => { const g = new T.PlaneGeometry(xb - xa, za - zb2); g.rotateX(-Math.PI / 2); g.translate((xa + xb) / 2, 0, (za + zb2) / 2);
+      const m = new T.Mesh(g, M("grass", { bump: 0.05 })); m.receiveShadow = true; root.add(m); };
+    lawn(-W / 2, x0, zf, zBack); lawn(x1, W / 2, zf, zBack); lawn(x0, x1, zp, zBack);
+    // grass blades along the cut lip, so the edge reads as turf, not a painted plane
+    const rr = K.rng(17), blades = new T.Group();
+    for (let i = 0; i < 260; i++) { const x = -W / 4 + rr() * W / 2; if (x > x0 - 0.05 && x < x1 + 0.05) continue;
+      const b = new T.Mesh(new T.ConeGeometry(0.02, 0.12 + rr() * 0.1, 3), M("grassDark")); b.position.set(x, 0.06, zf - rr() * 0.25); b.rotation.z = (rr() - 0.5) * 0.5; blades.add(b); }
+    root.add(blades);
+    let built = null;
+    const build = dig => {
+      dyn.clear();
+      const prof = prof0.map(p => [p[0], p[1] * dig]);
+      // the front cut face: the block's rectangle with the pit taken out of its top edge
+      const face = dig > 0.005 ? [[-W / 2, 0], ...prof, [W / 2, 0], [W / 2, -Dp], [-W / 2, -Dp]] : [[-W / 2, 0], [W / 2, 0], [W / 2, -Dp], [-W / 2, -Dp]];
+      const fm = new T.Mesh(new T.ShapeGeometry(shapeOf(face)), M("subsoil", { bump: 0.6 })); fm.position.z = zf; fm.receiveShadow = true; dyn.add(fm);
+      // the dark topsoil band under the turf on each side of the pit, and pebbles in the subsoil
+      [[-W / 2, x0], [x1, W / 2]].forEach(([a, b]) => { const g = new T.PlaneGeometry(b - a, 0.38); g.translate((a + b) / 2, -0.19, zf + 0.002); dyn.add(new T.Mesh(g, M("topsoil", { bump: 0.05 }))); });
+      if (dig <= 0.005) { const g = new T.PlaneGeometry(x1 - x0, 0.38); g.translate((x0 + x1) / 2, -0.19, zf + 0.002); dyn.add(new T.Mesh(g, M("topsoil", { bump: 0.05 })));
+        const top = new T.PlaneGeometry(x1 - x0, zf - zp); top.rotateX(-Math.PI / 2); top.translate((x0 + x1) / 2, 0, (zf + zp) / 2); const tm = new T.Mesh(top, M("grass", { bump: 0.05 })); tm.receiveShadow = true; dyn.add(tm); }
+      const pr = K.rng(23);
+      for (let i = 0; i < 70; i++) { const x = -W / 5 + pr() * W * 0.4, y = -0.5 - pr() * (Dp - 0.7);
+        if (dig > 0.005 && x > x0 - 0.1 && x < x1 + 0.1 && y > minY * dig - 0.15) continue;
+        const d = new T.Mesh(new T.CircleGeometry(0.025 + pr() * 0.04, 6), M("pebble")); d.position.set(x, y, zf + 0.004); dyn.add(d); }
+      if (dig > 0.005) {
+        const [walls, back] = pitWalls(prof, zf, zp), wm = M("topsoil", { bump: 0.6 }).clone(); wm.side = T.DoubleSide;
+        const w1 = new T.Mesh(walls, wm), w2 = new T.Mesh(back, wm); w1.receiveShadow = w2.receiveShadow = true; dyn.add(w1, w2);
+        const rim = new T.Mesh(strip(prof, cfg.rim ?? 0.12, zf + 0.006), two(M("rim"))); dyn.add(rim);
+        built = { prof, walls: wm };
+      } else built = { prof, walls: null };
+    };
+    // stage pieces that come and go: the shell band and its colour on the walls, the rebar cage, cracks, leaks, water
+    const shellM = two(M("concrete", { bump: 0.4 })), shellG = new T.Group(), rebarG = new T.Group(), crackG = new T.Group(), leakG = new T.Group();
+    const waterM = new T.MeshStandardMaterial({ color: new T.Color(pal.water), roughness: 0.12, metalness: 0, transparent: true, opacity: 0.62, depthWrite: false });
+    let waterMesh = null; root.add(shellG, rebarG, crackG, leakG);
+    const soilC = new T.Color(pal.topsoil), concC = new T.Color(pal.concrete), clearC = new T.Color(pal.water), mudC = new T.Color(pal.mud);
+    let lastDig = -1, lastShell = -1, lastRebar = -1, lastWater = -1;
+    return { group: root, stage: t => CHANNELS.filter(c => chanAt(keys, c, t) > 0.5).join(" ") || "none", draw: t => {
+      const v = {}; CHANNELS.forEach(c => v[c] = chanAt(keys, c, t));
+      const dig = Math.round(v.dig * 50) / 50;
+      if (dig !== lastDig) { build(dig); lastDig = dig; lastShell = lastRebar = lastWater = -1; }
+      const prof = built.prof, deep = Math.min(...prof.map(p => p[1]));
+      if (built.walls) built.walls.color.copy(soilC).lerp(concC, Math.min(1, v.shell * 1.4));
+      const sh = Math.round(v.shell * 40) / 40;
+      if (sh !== lastShell) { shellG.clear(); if (sh > 0 && built.walls) shellG.add(new T.Mesh(strip(prof, -(cfg.shellT ?? 0.18), zf + 0.008, sh), shellM)); lastShell = sh; }
+      const rb = Math.round(v.rebar * 40) / 40;
+      if (rb !== lastRebar) { rebarG.clear(); lastRebar = rb;
+        if (rb > 0 && built.walls) { const bars = [], step = cfg.rebarStep ?? 0.35, rad = 0.03, m = M("rebar", { rough: 0.6 });
+          for (let i = 0; i + 1 < prof.length; i++) { const p = prof[i], q = prof[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(l / step));
+            const dx = q[0] - p[0], dy = q[1] - p[1], nx = -dy / (l || 1) * 0.06, ny = dx / (l || 1) * 0.06;    // a hand's width off the soil
+            for (let j = 0; j <= n; j++) { const x = p[0] + dx * j / n + nx, y = p[1] + dy * j / n + ny;         // bars running back from the cut
+              bars.push(new T.Mesh(new T.BoxGeometry(rad, rad, zf - zp), m).translateX(x).translateY(y).translateZ((zf + zp) / 2)); }
+            for (let z = zp + step / 2; z < zf; z += step) { const b = new T.Mesh(new T.BoxGeometry(l, rad, rad), m);   // bars along the profile
+              b.position.set((p[0] + q[0]) / 2 + nx, (p[1] + q[1]) / 2 + ny, z); b.rotation.z = Math.atan2(dy, dx); bars.push(b); } }
+          bars.slice(0, Math.ceil(bars.length * rb)).forEach(b => { b.castShadow = true; rebarG.add(b); }); } }
+      // water: the pit's section under the level, extruded back to the pit's back wall
+      const wl = Math.round(v.water * 100) / 100;
+      if (wl !== lastWater) { if (waterMesh) { root.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh = null; } lastWater = wl;
+        if (wl > 0.01 && built.walls) { const y = deep + (0 - deep) * wl * 0.94, inset = v.shell > 0.5 ? (cfg.shellT ?? 0.18) * 0.5 : 0;
+          const ins = inset + 0.03, poly = clipBelow(prof.map(p => [p[0] + (p[0] < (x0 + x1) / 2 ? ins : -ins), Math.min(0, p[1] + ins)]), y);
+          if (poly.length > 2) { const g = new T.ExtrudeGeometry(shapeOf(poly), { depth: zf - zp - 0.02, bevelEnabled: false }); g.translate(0, 0, zp + 0.01);
+            waterMesh = new T.Mesh(g, waterM); waterMesh.renderOrder = 5; root.add(waterMesh); } } }
+      waterM.color.copy(clearC).lerp(mudC, v.mud); waterM.opacity = K.lerp(0.62, 0.9, v.mud);
+      // cracks on the back wall: dark jagged runs that grow with `crack`; leaks: drops pushed out through them into the soil
+      crackG.clear(); leakG.clear();
+      if (v.crack > 0.01 && built.walls) { const cr = K.rng(31), m = M("rim");
+        for (let c = 0; c < 3; c++) { let x = K.lerp(x0, x1, 0.25 + c * 0.25), y = deep * (0.35 + cr() * 0.3); const n = Math.ceil(7 * v.crack);
+          for (let i = 0; i < n; i++) { const nx = x + 0.18 + cr() * 0.12, ny = y + (cr() - 0.5) * 0.18, l = Math.hypot(nx - x, ny - y);
+            const b = new T.Mesh(new T.BoxGeometry(l, 0.035, 0.01), m); b.position.set((x + nx) / 2, (y + ny) / 2, zp + 0.02); b.rotation.z = Math.atan2(ny - y, nx - x); crackG.add(b); x = nx; y = ny; } } }
+      if (v.leak > 0.01 && built.walls) { const m = toon(pal.water, false, { rough: 0.1 });
+        for (let i = 0; i < 10; i++) { const ph = ((t * 0.7 + i / 10) % 1), y = deep * (0.3 + (i % 4) * 0.12);
+          const d = new T.Mesh(new T.SphereGeometry(0.06, 10, 8), m); d.position.set(x1 + 0.1 + ph * 1.2, y - ph * ph * 0.4, zf + 0.02); d.scale.setScalar(v.leak * (1 - ph * 0.5)); leakG.add(d); } }
+      return v;
+    } };
+  };
+
+  // ── workers (PBR): a small hard-hat figure from primitives, our own. {id, at: [x, y, z], face: degrees about y,
+  // keys: [{at|t, to?: [x, y, z], walk?: s, act?: "stand"|"dig"|"spray"|"tie", face?}]}. Acts loop while held ────────
+  function worker(pal) {
+    const g = new T.Group(), M = c => toon(pal[c], false, { rough: 0.8 }), part = (geo, c, x, y, z) => { const m = new T.Mesh(geo, M(c)); m.position.set(x, y, z); m.castShadow = true; return m; };
+    const legL = new T.Group(), legR = new T.Group(), armL = new T.Group(), armR = new T.Group(), body = new T.Group();
+    legL.add(part(new T.CapsuleGeometry(0.075, 0.42, 4, 10), "pantsW", 0, -0.29, 0), part(new T.BoxGeometry(0.13, 0.08, 0.22), "bootW", 0, -0.58, 0.04));
+    legR.add(legL.children.map(c => c.clone())[0], legL.children[1].clone()); legL.position.set(-0.1, 0.62, 0); legR.position.set(0.1, 0.62, 0);
+    body.add(part(new T.CapsuleGeometry(0.17, 0.34, 4, 12), "shirtW", 0, 0.92, 0), part(new T.CylinderGeometry(0.185, 0.18, 0.36, 14), "vest", 0, 0.94, 0),
+      part(new T.CylinderGeometry(0.187, 0.187, 0.04, 14), "sidingTrim", 0, 0.9, 0), part(new T.SphereGeometry(0.15, 16, 12), "skinW", 0, 1.33, 0),
+      part(new T.SphereGeometry(0.165, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), "hat", 0, 1.37, 0), part(new T.CylinderGeometry(0.2, 0.2, 0.025, 18), "hat", 0, 1.37, 0.02));
+    [armL, armR].forEach((a, i) => { a.add(part(new T.CapsuleGeometry(0.055, 0.36, 4, 10), "shirtW", 0, -0.22, 0), part(new T.SphereGeometry(0.06, 10, 8), "skinW", 0, -0.46, 0)); a.position.set(i ? 0.23 : -0.23, 1.14, 0); });
+    const tool = part(new T.CylinderGeometry(0.018, 0.018, 0.9, 8), "trunk", 0, -0.5, 0.25); tool.rotation.x = 0.6; armR.add(tool);
+    g.add(legL, legR, body, armL, armR); g.userData = { legL, legR, armL, armR, body, tool };
+    return g;
+  }
+  const actPose = (w, act, t) => { const u = w.userData, s = Math.sin(t * 6), z = (o, v) => { o.rotation.x = v; };
+    z(u.legL, 0); z(u.legR, 0); z(u.armL, 0); z(u.armR, 0); u.body.rotation.x = 0; u.tool.visible = act === "dig";
+    if (act === "dig") { z(u.armR, -0.9 + s * 0.7); z(u.armL, -0.7 + s * 0.6); u.body.rotation.x = 0.25 + s * 0.12; }
+    else if (act === "spray") { z(u.armR, -1.2 + s * 0.08); z(u.armL, -1.1 + s * 0.08); }
+    else if (act === "tie") { u.body.rotation.x = 0.5; z(u.armR, -1.0 + s * 0.3); z(u.armL, -1.0 - s * 0.3); z(u.legL, -0.5); z(u.legR, -0.5); }
+    else if (act === "walk") { z(u.legL, s * 0.5); z(u.legR, -s * 0.5); z(u.armL, -s * 0.4); z(u.armR, s * 0.4); } };
+
+  // ── force arrows (PBR): {at|t, until?: phrase|t, for?: seconds, from: [x, y, z], to: [x, y, z]}; they grow out in
+  // 0.25 s and shrink away in 0.2 s. Callouts: {at|t, for?: seconds, text, y?: 0.27} drawn in 2D over the render ─────
+  function arrowMesh(pal) { const m = new T.MeshStandardMaterial({ color: new T.Color(pal.arrow), roughness: 0.4, emissive: new T.Color(pal.arrow), emissiveIntensity: 0.35 });
+    const g = new T.Group(), shaft = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 1, 12), m), head = new T.Mesh(new T.ConeGeometry(0.16, 0.34, 16), m);
+    shaft.castShadow = head.castShadow = true; g.add(shaft, head); g.userData = { shaft, head }; g.renderOrder = 6; return g; }
+
   // ── camera: keys {t, pos: [x,y,z], look: [x,y,z], fov?, cut?: true, move?: seconds} or a named shot on a cast member
   // {t, shot: "wide"|"med"|"close"|"low"|"high"|"over", on: "<cast id>", side?: -1|1}. Between keys the camera eases
   // over `move` (0.8 s); a key with cut: true jumps. Over every hold the camera drifts on (a slow dolly toward what it
@@ -418,15 +625,26 @@
   //        cast: [{id, look: "ada"|{...}, at: [x, z], face: "right"|"left", back?: true, talks?: true, keys: [{at|t, pose?,
   //        to?: [x, z], walk?: seconds, face?}]}], camera: [...], drift?: 0.06}
   S3.build = (s, opts = {}) => {
-    const d = s.data || {}, pal = Object.assign({}, S3.PALETTE, opts.palette || {}, d.palette || {}), ink = pal.ink;
+    const d = s.data || {}; PBR = d.render === "pbr";
+    const pal = Object.assign({}, S3.PALETTE, PBR ? S3.PALETTE_YARD : {}, opts.palette || {}, d.palette || {}), ink = pal.ink;
     const scene = new T.Scene(); scene.background = new T.Color(pal.sky);
-    const L = d.light || {}, az = (L.az ?? 35) * D, el = (L.el ?? 50) * D;
-    scene.add(new T.HemisphereLight(0xffffff, new T.Color(pal.floor).multiplyScalar(0.6), 1.25));
-    const sun = new T.DirectionalLight(new T.Color(L.warm || "#fff1dc"), 2.2);
-    sun.position.set(Math.sin(az) * Math.cos(el) * 12, Math.sin(el) * 12, Math.cos(az) * Math.cos(el) * 12);
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.radius = 3;
-    Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 40 }); scene.add(sun);
+    const L = d.light || {}, az = (L.az ?? (PBR ? 28 : 35)) * D, el = (L.el ?? (PBR ? 48 : 50)) * D, reach = PBR ? 18 : 9;
+    if (PBR) {        // a hazy sky from blue overhead to pale at the horizon, and fog that fades the far houses into it
+      const cv = document.createElement("canvas"); cv.width = 2; cv.height = 256; const g = cv.getContext("2d"), gr = g.createLinearGradient(0, 0, 0, 256);
+      gr.addColorStop(0, pal.skyTop); gr.addColorStop(0.62, pal.skyHaze); gr.addColorStop(1, pal.skyHaze); g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
+      const tx = new T.CanvasTexture(cv); tx.colorSpace = T.SRGBColorSpace; scene.background = tx;
+      scene.fog = new T.Fog(new T.Color(pal.skyHaze), d.fogNear ?? 30, d.fogFar ?? 110);
+      scene.add(new T.HemisphereLight(new T.Color(pal.skyTop), new T.Color(pal.grassDark), 1.1));
+    } else scene.add(new T.HemisphereLight(0xffffff, new T.Color(pal.floor).multiplyScalar(0.6), 1.25));
+    const sun = new T.DirectionalLight(new T.Color(L.warm || (PBR ? "#fff6e8" : "#fff1dc")), PBR ? 2.6 : 2.2);
+    sun.position.set(Math.sin(az) * Math.cos(el) * (reach + 8), Math.sin(el) * (reach + 8), Math.cos(az) * Math.cos(el) * (reach + 8));
+    sun.castShadow = true; sun.shadow.mapSize.set(PBR ? 4096 : 2048, PBR ? 4096 : 2048); sun.shadow.bias = PBR ? -0.0004 : -0.0006; sun.shadow.radius = 3;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0.5, far: reach * 5 }); scene.add(sun);
     const pieces = [...(S3.SETS[d.set || "room"] || S3.SETS.room)(), ...(d.pieces || [])].map(P => { const g = piece(P, pal, ink, s.id); scene.add(g); return g; });
+    const cut = d.cutaway ? S3.cutaway(d.cutaway, pal, s.id) : null; if (cut) scene.add(cut.group);
+    const workers = (d.workers || []).map(w => { const g = worker(pal); scene.add(g);
+      const keys = (w.keys || []).filter(k => k.t != null).sort((a, b) => a.t - b.t); return { w, g, keys }; });
+    const arrows = (d.arrows || []).filter(a => a.t != null).map(a => { const g = arrowMesh(pal); g.visible = false; scene.add(g); return { a, g }; });
     // the cast: a canvas per cutout, redrawn each frame from its pose (cheap at 512 x 768), on a plane that turns about y
     // to face the camera (the paper always faces the lens, as in a model set shot with cutouts)
     const cast = {};
@@ -467,7 +685,7 @@
       if (typeof p === "string" && !F.POSES[p]) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: set3d pose "${p}" is not a figure.js pose (${Object.keys(F.POSES).join(", ")})`); }));
     cams.forEach(k => [].concat(k.on ?? []).forEach(id => { if (!cast[id]) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: set3d camera "on" names "${id}", who is not in the cast (${Object.keys(cast).join(", ")})`); }));
     if (!S3.SETS[d.set || "room"]) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: set3d set "${d.set}" is not one of ${Object.keys(S3.SETS).join(", ")}`);
-    return { s, d, scene, camera, pieces, cast, cams, pal, fov0, drift: d.drift ?? 0.06 };
+    return { s, d, scene, camera, pieces, cast, cams, pal, fov0, drift: d.drift ?? 0.06, pbr: PBR, cut, workers, arrows, callouts: (d.callouts || []).filter(c => c.t != null) };
   };
 
   function cameraAt(sc, t) {
@@ -520,7 +738,33 @@
       let key = "stand"; for (const pk of m.poseKeys) if (t >= pk[0]) key = typeof pk[1] === "string" ? pk[1] : "pose";
       boxes.push({ id: m.c.id, x: cx - h * 0.3, y: cy, w: h * 0.6, h, cls: key + (f < 0 ? " l" : " r") });
     });
-    const r = S3.renderer(W, H); r.render(scene, camera);
+    if (sc.cut) sc.cut.draw(t);
+    sc.workers.forEach(({ w, g, keys }) => {         // where each worker stands, which way it faces and what it does
+      let p = w.at || [0, 0, 0], face = w.face ?? 0, act = w.act || "stand", from = p;
+      for (const k of keys) { if (t < k.t) break;
+        if (k.to) { const dur = k.walk ?? Math.max(0.5, Math.hypot(k.to[0] - from[0], k.to[2] - from[2]) / 1.3), u = K.eio(K.prog(t, k.t, k.t + dur));
+          p = [K.lerp(from[0], k.to[0], u), K.lerp(from[1], k.to[1], u), K.lerp(from[2], k.to[2], u)];
+          if (u < 1) { act = "walk"; face = Math.atan2(k.to[0] - from[0], k.to[2] - from[2]) / D; } from = u >= 1 ? k.to : from; }
+        if (k.act && (!k.to || t >= k.t + (k.walk ?? 0))) act = k.act; if (k.face != null) face = k.face; }
+      g.position.set(p[0], p[1], p[2]); g.rotation.y = face * D; actPose(g, act, t);
+      const top = new T.Vector3(p[0], p[1] + 1.8, p[2]).project(camera), bot = new T.Vector3(p[0], p[1], p[2]).project(camera);
+      const h = (top.y - bot.y) / 2 * H;
+      boxes.push({ id: "worker" + sc.workers.indexOf(sc.workers.find(x => x.g === g)), x: (bot.x + 1) / 2 * W - h * 0.25, y: (1 - top.y) / 2 * H, w: h * 0.5, h, cls: act }); });
+    sc.arrows.forEach(({ a, g }) => {
+      const end = a.until_t ?? (a.t + (a.for ?? 2.5)), grow = K.eout(K.prog(t, a.t, a.t + 0.25)) * (1 - K.ein(K.prog(t, end - 0.2, end)));
+      g.visible = grow > 0.01; if (!g.visible) return;
+      const f = new T.Vector3(...a.from), to = new T.Vector3(...a.to), v = to.clone().sub(f), L = v.length() * grow;
+      g.position.copy(f); g.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v.clone().normalize());
+      g.userData.shaft.scale.y = Math.max(0.01, L - 0.3); g.userData.shaft.position.y = Math.max(0.01, L - 0.3) / 2; g.userData.head.position.y = Math.max(0.17, L - 0.15);
+      const p0 = f.clone().project(camera), p1 = f.clone().addScaledVector(v, grow).project(camera);
+      const xs = [p0.x, p1.x].map(x => (x + 1) / 2 * W), ys = [p0.y, p1.y].map(y => (1 - y) / 2 * H);
+      boxes.push({ id: "arrow" + sc.arrows.findIndex(x => x.g === g), x: Math.min(...xs), y: Math.min(...ys) - 8, w: Math.abs(xs[1] - xs[0]) + 16, h: Math.abs(ys[1] - ys[0]) + 16, cls: "arrow" }); });
+    // the cutaway's stage (dig, water, shell, rebar…) as one proxy box per stage, so check's probes see each turnover
+    // enter as something new even when nobody moves
+    if (sc.cut && sc.cut.stage) { const st = sc.cut.stage(t); boxes.push({ id: "cut " + st, x: 0, y: H * 0.5, w: 64, h: 64, cls: st }); }
+    const r = S3.renderer(W, H);
+    r.toneMapping = sc.pbr ? T.ACESFilmicToneMapping : T.NoToneMapping; r.toneMappingExposure = sc.pbr ? (sc.d.exposure ?? 1.05) : 1;
+    r.render(scene, camera);
     out.drawImage(r.domElement, 0, 0, W, H);
     const o = new T.Vector3(0, 1, 0).project(camera);
     return { boxes, anchor: [(o.x + 1) / 2 * W, (1 - o.y) / 2 * H] };

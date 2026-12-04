@@ -78,8 +78,11 @@ const FONT = "Georgia, serif", SANS = "Helvetica Neue, Helvetica, Arial, sans-se
 const HO = window.House || null, COLLAGE = TL.style === "collage" && !!HO;
 if (TL.style === "collage" && !HO) (window.STUDIO.warnings = window.STUDIO.warnings || []).push("style collage: house.js is missing: run longform.py init");
 if (HO && (COLLAGE || TL.segments.some(s => s.type === "map"))) HO.installFonts();
-const CHUNK = TL.captions && TL.caption_style === "chunk";
-if (HO && CHUNK) HO.installFonts(["nunito"]);
+const CHUNK = TL.captions && (TL.caption_style === "chunk" || TL.caption_style === "word");
+// "word": one word at a time, white with a thick black outline and a soft drop shadow, low in the frame (the cutaway
+// diorama look, styles/README.md). It shares chunk's pages and timing with one word to a page
+const WORD = TL.captions && TL.caption_style === "word";
+if (HO && (CHUNK || TL.segments.some(s => s.type === "set3d" && s.data && s.data.callouts))) HO.installFonts(["nunito"]);
 // a panel "screen" (or a list of them: words written onto a blank sign, tag, receipt or paper the still draws) may name a
 // house face as its "font" ("marker" for a hand-lettered price, "elite", "caslon", "anton", "nunito")
 const screensOf = d => (Array.isArray(d && d.screen) ? d.screen : d && d.screen ? [d.screen] : []).filter(Boolean);
@@ -2307,6 +2310,14 @@ if (window.S3 && !window.S3.missing) B.set3d = (s, g) => {
   cv.width = W; cv.height = H; cv.style.cssText = `display:block;width:${W}px;height:${H}px`; fo.appendChild(cv);
   const ctx = cv.getContext("2d"), px = K.el("g", { "data-proxy": "set3d" }, g), boxes = {};
   const anchor = K.el("rect", { fill: "none", width: 64, height: 64 }, px);
+  // callouts ("= 40 CARS", set3d.md): a yellow number line high in the frame, as SVG text so check's number, overlap
+  // and contrast probes read it. Pops in at its word, holds "for" seconds (default 3), then leaves
+  const fam = HO ? HO.FAM.nunito : "'Arial Rounded MT Bold', sans-serif";
+  const calls = sc.callouts.map(c => { const sz = Math.round(H * (c.size ?? 0.045) * 1.25);
+    const e = K.el("text", { x: W / 2, y: (H * (c.y ?? 0.35)).toFixed(1), "text-anchor": "middle", "dominant-baseline": "central", "font-family": fam, "font-weight": 900,
+      "font-size": sz, fill: c.color || "#ffd21f", stroke: "#1a1208", "stroke-width": Math.round(sz * 0.24), "stroke-linejoin": "round",
+      "paint-order": "stroke", style: "filter:drop-shadow(0 " + (sz * 0.06).toFixed(1) + "px 0 rgba(0,0,0,0.35))" }, g);
+    e.textContent = c.text; return { c, e }; });
   let last = null;
   return t => {
     if (t === last) return; last = t;
@@ -2314,6 +2325,10 @@ if (window.S3 && !window.S3.missing) B.set3d = (s, g) => {
     r.boxes.forEach(b => { const e = boxes[b.id] || (boxes[b.id] = K.el("rect", { fill: "none" }, px));
       K.set(e, { x: b.x.toFixed(1), y: b.y.toFixed(1), width: Math.max(1, b.w).toFixed(1), height: Math.max(1, b.h).toFixed(1), class: b.cls }); });
     K.set(anchor, { x: (r.anchor[0] - 32).toFixed(1), y: (r.anchor[1] - 32).toFixed(1) });
+    calls.forEach(({ c, e }) => { const on = t >= c.t && t < c.t + (c.for ?? 3);
+      const pop = on ? 1 + 0.06 * (1 - K.eout(K.prog(t, c.t, c.t + 0.12))) : 1;
+      const cy = (H * (c.y ?? 0.35)).toFixed(1);      // x, y carry the place, so the box the probes read sits where it shows
+      K.set(e, { visibility: on ? "visible" : "hidden", transform: `translate(${W / 2} ${cy}) scale(${pop.toFixed(4)}) translate(${-W / 2} ${-cy})` }); });
   };
 };
 else if (SEGS.some(s => s.type === "set3d")) window.STUDIO.warnings.push("set3d segments need three.min.js and set3d.js in the film folder (longform.py init copies them)");
@@ -2459,8 +2474,8 @@ if (TL.captions) {
       const chars = page.map(x => x[0]).join(" ").length, end = /[.!?]$/.test(w[0]), comma = /[,;:]$/.test(w[0]);
       // short pages (about four words) so the eye can't run ahead of the voice; chunk captions: one to three words,
       // broken at any punctuation and before a line too wide for the big type
-      if (CHUNK ? (end || comma || /[—–-]$/.test(w[0]) || page.length >= 3 || chars > 14)
-                : (end || page.length >= 4 || chars > 26 || (comma && page.length >= 2))) flush();
+      if (WORD || (CHUNK ? (end || comma || /[—–-]$/.test(w[0]) || page.length >= 3 || chars > 14)
+                : (end || page.length >= 4 || chars > 26 || (comma && page.length >= 2)))) flush();
     });
     flush();
   });
@@ -2479,6 +2494,12 @@ if (TL.captions) {
       Object.assign(box.style, { top: V(H - 190, SAFE.y1 + 10) + "px", overflow: "visible", fontFamily: HO ? HO.FAM.nunito : SANS,
         fontSize: Math.round(V(84, 100) * W / V(1920, 1080)) + "px", fontWeight: "900", color: "#ffe21a", fontStyle: "normal",
         WebkitTextStroke: V(9, 12) + "px #1a1208", paintOrder: "stroke fill", textShadow: "0 6px 0 rgba(26,18,8,0.55)" });
+      if (WORD) {     // the reference (1008x1152) has caps 4.6% of its height, centred at 73%: caps 5.3% of the width here, so
+        // the size matches; 65% places them as if it were a centred crop of 9:16, which is unconfirmed (2026-12-04)
+        const fs = Math.round(W * 0.053 / 0.705), lh = Math.round(fs * 1.3);
+        Object.assign(box.style, { top: Math.round(H * 0.65 - lh / 2) + "px", height: lh + "px", lineHeight: lh + "px", fontSize: fs + "px", color: "#ffffff",
+          WebkitTextStroke: Math.round(H * 0.0115 * 2) + "px #111111", textShadow: `0 ${Math.round(H * 0.006)}px ${Math.round(H * 0.008)}px rgba(0,0,0,0.45)` });
+      }
     }
     pg.spans = pg.words.map(w => { const sp = document.createElement("span"); sp.textContent = w[0] + " "; sp.style.whiteSpace = "pre"; inner.appendChild(sp); return sp; });
     box.appendChild(inner); capsDiv.appendChild(box);
@@ -3039,7 +3060,8 @@ K.run(t => {
     pg.box.style.visibility = vis ? "visible" : "hidden";
     if (!vis) return;
     if (CHUNK) {                       // the whole chunk at once, dim for its first 3 frames, then full; no slide, no word lighting
-      pg.box.style.opacity = (t - pg.t0) < 3 / (TL.fps || 30) - 1e-3 ? 0.55 : 1;
+      pg.box.style.opacity = WORD ? 1 : (t - pg.t0) < 3 / (TL.fps || 30) - 1e-3 ? 0.55 : 1;
+      if (WORD) pg.box.style.transform = (t - pg.t0) < 2 / (TL.fps || 30) - 1e-3 ? "scale(1.04)" : "none";   // a two-frame pop
       return;
     }
     const up = K.eout(K.prog(t, pg.t0, pg.t0 + 0.12)), gone = K.ein(K.prog(t, pg.t1 - 0.1, pg.t1));

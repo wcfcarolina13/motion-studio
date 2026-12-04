@@ -365,7 +365,7 @@ def callout_problems(film, sc, segs):
     return [f"{s['id']}: {len((s.get('data') or {})['callouts'])} callout card(s) on a film with callouts off: letter the "
             "figures onto a drawn prop with a panel screen (longform.md Panel screens), or set \"callouts\": true in script.json"
             for s in segs if s.get("type") == "panel" and (s.get("data") or {}).get("callouts")]
-CAPTION_STYLES = ("pages", "chunk")
+CAPTION_STYLES = ("pages", "chunk", "word")
 SCREEN_FONTS = {"caslon": "LibreCaslonText.ttf", "marker": "PermanentMarker-Regular.ttf", "elite": "SpecialElite-Regular.ttf",
                 "anton": "Anton-Regular.ttf", "nunito": "Nunito.ttf"}
 HOUSE_FONTS = ("LibreCaslonText.ttf", "LibreCaslonText-Italic.ttf", "PermanentMarker-Regular.ttf", "SpecialElite-Regular.ttf", "Anton-Regular.ttf")
@@ -985,16 +985,20 @@ def cmd_align(a):
     methods, sc = {}, load_script(film)
     for s in sc["segments"]:
         sm = say_map(sc, s)
-        # kept when its text is unchanged and it was really aligned: a spread (estimated) segment is tried again, so
-        # installing an aligner fixes an old film on its next `align`
-        if not s.get("narration") or (s["id"] in words and words[s["id"]].get("text") == s["narration"]
-                                      and (words[s["id"]].get("say") or {}) == sm and words[s["id"]].get("method") != "spread"):
+        # kept when its text and clip are unchanged and it was really aligned: a spread (estimated) segment is tried
+        # again, so installing an aligner fixes an old film on its next `align`; a re-voiced clip (same text, new audio,
+        # e.g. another speed) is aligned again, since its old word times are wrong (2026-12-04: kept 26.6 s times on a 20.6 s clip)
+        if not s.get("narration"):
             continue
         clip = film / "narration" / f"{s['id']}.mp3"
+        old = words.get(s["id"]) or {}
+        if (old.get("text") == s["narration"] and (old.get("say") or {}) == sm and old.get("method") != "spread"
+                and clip.exists() and old.get("sha1", sha1(clip)) == sha1(clip)):
+            continue
         if not clip.exists():
             raise SystemExit(f"missing narration clip {clip}")
         ws, method = align.align_clip(clip, s["narration"], work=film / "out", say_map=sm)
-        words[s["id"]] = {"text": s["narration"], "method": method, "words": ws, **({"say": sm} if sm else {})}
+        words[s["id"]] = {"text": s["narration"], "method": method, "words": ws, "sha1": sha1(clip), **({"say": sm} if sm else {})}
         methods[method] = methods.get(method, 0) + 1
     out_path.write_text(json.dumps(words, indent=1, ensure_ascii=False))
     print(f"words -> {out_path} ({', '.join(f'{v} {k}' for k, v in methods.items()) or 'nothing new'})")
@@ -1247,13 +1251,14 @@ def cmd_timeline(a):
             problems.append(f"finish {sc['finish']!r}: use one of {', '.join(finish_.FINISHES)} (or {{\"kind\": ..., \"seed\": n}})")
         else:
             tl["finish"] = sc["finish"]
-    if sc.get("caption_style"):              # burned captions: "pages" (the default) or "chunk" (Shorts, 1 to 3 words)
+    if sc.get("caption_style"):              # burned captions: "pages" (the default), "chunk" (Shorts, 1 to 3 words) or "word" (one word, white)
         if sc["caption_style"] not in CAPTION_STYLES:
             problems.append(f"caption_style {sc['caption_style']!r}: use one of {', '.join(CAPTION_STYLES)}")
         else:
             tl["caption_style"] = sc["caption_style"]
     need = HOUSE_FONTS if sc.get("style") == "collage" else ()
-    need += ("Nunito.ttf",) if tl.get("caption_style") == "chunk" else ()
+    need += ("Nunito.ttf",) if tl.get("caption_style") in ("chunk", "word") or any(
+        (sg.get("data") or {}).get("callouts") for sg in tl.get("segments", []) if sg.get("type") == "set3d") else ()
     for seg in tl.get("segments", []):                 # a screen lettered in a house face (a hand-written price: "marker")
         scr = (seg.get("data") or {}).get("screen") if isinstance(seg.get("data"), dict) else None
         for one in (scr if isinstance(scr, list) else [scr] if scr else []):
@@ -1510,6 +1515,10 @@ def cmd_stills(a):
     else:
         ts = [round(s["t0"] + (s["t1"] - s["t0"]) * a.at, 2) for s in tl["segments"]]
     out = film / "review" / ("stills-every" if a.every else "stills-segments")
+    # a shorter film (a faster re-voice) left its old tail frames in the folder, and the sheet showed them as the
+    # film's end (2026-12-04): clear the folder's stills first
+    for old in out.glob("*.png") if out.is_dir() else []:
+        old.unlink()
     try:
         out, n, _ = render.stills(film, ts, out)
     except render.PageError as e:
@@ -2195,9 +2204,10 @@ def _render(a, film, st):
             raise SystemExit(f"render stopped: a {'9:16 film' if not has3d else 'film with set3d scenes'} needs its own contact "
                              "sheet first. Run `stills` (set3d: `stills --every 1`) and look at review/stills-segments.png (or "
                              "stills-every.png); it must be newer than timeline.js")
-    if has3d:                                 # the cutout designs are agreed on their own sheet before anything is animated
-        rec = film / "review" / "cast-sheet.json"
-        sc = load_script(film)
+    sc = load_script(film)
+    has_cast = any(sg.get("type") == "set3d" and (sg.get("data") or {}).get("cast") for sg in sc.get("segments", []))
+    if has_cast:                              # the cutout designs are agreed on their own sheet before anything is animated
+        rec = film / "review" / "cast-sheet.json"    # (a set with only workers or props has no cutouts to agree)
         if not rec.exists() or json.loads(rec.read_text()).get("stamp") != cast_stamp(sc.get("segments", []), (sc.get("set3d") or {}).get("palette", {})):
             raise SystemExit("render stopped: the set3d cast changed since its design sheet (or has none). Run "
                              f"`longform.py cast-sheet {film}` and look at review/cast-sheet.png")
