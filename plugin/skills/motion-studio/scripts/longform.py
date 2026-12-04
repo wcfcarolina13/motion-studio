@@ -3424,7 +3424,8 @@ MEASURE_TEXT = """() => {
 # under or over other visible text at a probe is reported either way round. Probes, not boxes: hit-testing follows the
 # real glyph cells, so a tilted stamp's loose bounding box near a word doesn't count. A collision needs 2 of the 75 probes, so a thin stroke across a word counts.
 # Between two texts a probe counts only inside both strings' ink band (canvas measureText: the letters' height above and
-# below the baseline), since a glyph cell includes the font's empty ascent (lawn care r8, 2026-12-04).
+# below the baseline, in the text's own turned coordinates), since a glyph cell includes the font's empty ascent
+# (lawn care r8, 2026-12-04).
 # Text drawn inside the box of a visible data-clear element (a hand-built stage layer marked keep-clear) fails too, even
 # on top of it, unless the text is part of that element.
 # Text drawn straight onto a stage foreground piece (data-fore: the shapes in front of the action) fails too, even on
@@ -3446,23 +3447,28 @@ OVERLAP = """() => {
   // 6-13 px of box overlap with clear card between the letters). Canvas measureText gives the string's ink above and
   // below its baseline; a text on one baseline, not rotated, gets that band (plus its stroke); anything else keeps its box
   const cv = document.createElement('canvas').getContext('2d'), inks = new Map();
+  // worked in the text's own coordinates, so a card turned a degree (the HUD tracker's -0.8) keeps its ink band (federal
+  // film, 2026-12-04: "WINS" read as overlapping its "/ 7" because a turned text fell back to its box)
   const ink = el => {
     if (inks.has(el)) return inks.get(el);
     const r = el.getBoundingClientRect();
-    let band = [r.top, r.bottom];
+    let band = { box: [r.top, r.bottom] };
     try {
       const m = el.getScreenCTM(), cs = getComputedStyle(el), n = el.getNumberOfChars();
       const ys = new Set(); for (let i = 0; i < n; i++) ys.add(Math.round(el.getStartPositionOfChar(i).y * 10));
-      if (n && ys.size === 1 && Math.abs(m.b) < 1e-6 && Math.abs(m.c) < 1e-6 && m.d > 0) {
+      const k = Math.hypot(m.a, m.b);
+      if (n && ys.size === 1 && k > 0) {
         cv.font = `${cs.fontStyle} ${cs.fontWeight} ${parseFloat(cs.fontSize)}px ${cs.fontFamily}`;
-        const mt = cv.measureText(el.textContent), y0 = el.getStartPositionOfChar(0).y * m.d + m.f;
-        const pad = (parseFloat(cs.strokeWidth) || 0) / 2 * m.d + 1;
-        band = [Math.max(r.top, y0 - mt.actualBoundingBoxAscent * m.d - pad), Math.min(r.bottom, y0 + mt.actualBoundingBoxDescent * m.d + pad)];
+        const mt = cv.measureText(el.textContent), y0 = el.getStartPositionOfChar(0).y;
+        const pad = (parseFloat(cs.strokeWidth) || 0) / 2 + 1 / k;
+        band = { inv: m.inverse(), top: y0 - mt.actualBoundingBoxAscent - pad, bottom: y0 + mt.actualBoundingBoxDescent + pad };
       }
     } catch (e) {}
     inks.set(el, band); return band;
   };
-  const inInk = (e, y) => { const t = e.closest('text') || e, b = ink(t); return y >= b[0] && y <= b[1]; };
+  const inInk = (e, x, y) => { const b = ink(e.closest('text') || e);
+    if (b.box) return y >= b.box[0] && y <= b.box[1];
+    const p = new DOMPoint(x, y).matrixTransform(b.inv); return p.y >= b.top && p.y <= b.bottom; };
   const texts = [];
   document.querySelectorAll('#svg text').forEach(el => {
     const s = el.textContent.trim();
@@ -3490,12 +3496,12 @@ OVERLAP = """() => {
         const k = 'inside keep-clear ' + nm; hits[k] = (hits[k] || 0) + 1; } });
       const under = stack.slice(at + 1).find(e => !el.contains(e));
       if (under && under.closest('[data-fore]') && opac(under) >= 0.15) hits['on the stage foreground'] = (hits['on the stage foreground'] || 0) + 1;
-      const inked = inInk(el, y);
+      const inked = inInk(el, x, y);
       stack.slice(at + 1).forEach(e => { const u = e.closest('text');
-        if (u && u !== el && opac(u) >= 0.5 && inked && inInk(u, y)) { const k = 'overlaps ' + name(u); hits[k] = (hits[k] || 0) + 1; } });
+        if (u && u !== el && opac(u) >= 0.5 && inked && inInk(u, x, y)) { const k = 'overlaps ' + name(u); hits[k] = (hits[k] || 0) + 1; } });
       for (const e of stack.slice(0, at)) {
         if (el.contains(e) || e.contains(el) || e.closest('[data-over]') || opac(e) < 0.15) continue;
-        if (e.closest('text') && !(inked && inInk(e, y))) continue;   // another text's empty ascent or descent over this one
+        if (e.closest('text') && !(inked && inInk(e, x, y))) continue;   // another text's empty ascent or descent over this one
         const b = e.getBoundingClientRect();
         if (b.width * b.height > 0.6 * frame) continue;
         const k = name(e); hits[k] = (hits[k] || 0) + 1; break;
