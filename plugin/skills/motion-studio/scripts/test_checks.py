@@ -3164,6 +3164,43 @@ class TSheetAndHudOverlap(unittest.TestCase):
         self.assertIn(("a", "Month 6 label", 'covered by the shape holding "CASH"'), hits)
 
 
+class GlyphOverlap(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_label_tight_above_a_tall_figure_passes(self):
+        # lawn care r8, 2026-12-04: "CASH" set tight above its value flagged on the value's empty ascent (9 false flags)
+        import json, longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            add = lambda i, x, y, size, txt: (f"if (!g.querySelector('#{i}')) {{ const e = document.createElementNS('http://www.w3.org/2000/svg', 'text');"
+                    f" e.id = '{i}'; e.setAttribute('x', {x}); e.setAttribute('y', {y}); e.setAttribute('font-size', {size});"
+                    f" e.setAttribute('font-family', 'Anton'); e.setAttribute('fill', '#000'); e.textContent = '{txt}'; g.appendChild(e); }}")
+            hook = ("<script>{const S = window.seek; window.seek = t => { S(t); const g = document.querySelector('#scenes > [data-seg=a]');"
+                    + add("lab", 700, 600, 30, "CASH") + add("val", 700, 695, 120, "11,250")
+                    + add("w1", 300, 900, 60, "WORDS") + add("w2", 320, 930, 60, "CLASH") + " };}</script>")
+            (film / "film.html").write_text(longform.TEMPLATE.read_text().replace("</body>", hook + "</body>"))
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            segs = [{"id": "a", "type": "statement", "t0": 0, "t1": 5, "data": {"text": "x"}}]
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 5, "segments": segs}) + ";\n")
+            hits = longform.overlaps(film, segs, 0.25)
+        self.assertFalse([h for h in hits if h[1] in ("CASH", "11,250")], hits)        # box overlap, a gap between the letters
+        self.assertIn(("a", "WORDS", 'covered by text "CLASH"'), hits)                 # letters on letters still fail
+
+    def test_many_frames_stream_decode(self):
+        # lawn care r8 render --plan, 2026-12-04: a select naming 1,586 frames failed to build in ffmpeg 9.1
+        import numpy as np, popdiag
+        with tempfile.TemporaryDirectory() as d:
+            v = f"{d}/v.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=30:duration=10",
+                            "-pix_fmt", "yuv420p", v], check=True)
+            many = list(range(0, 300, 1))
+            fs = popdiag.video_frames(v, many, 32, 18)
+            self.assertEqual(sorted(fs), many)
+            few = popdiag.video_frames(v, [5, 150, 299], 32, 18)            # the select path, for comparison
+            for k in few:
+                self.assertLess(np.abs(fs[k].astype(int) - few[k].astype(int)).mean(), 1.0)
+
+
 class ClipPanel(unittest.TestCase):
     """A video clip in a panel: frames drawn exactly per render frame (Survive Year 1 intro, Wan clips, 2026-11-25)."""
     def seg(self, **kw):
