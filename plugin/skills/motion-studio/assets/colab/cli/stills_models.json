@@ -89,7 +89,43 @@
     "vae": "fp32"
    },
    "reset_scheduler": true,
-   "generator": "cpu"
+   "generator": "cpu",
+   "bakeoff": "L4 2026-12-01 (lawn origin-style test, 7 shots, same prompts as ChatGPT images): about 224 s a still, peak 15.9 GB with model offload. Closest open model to ChatGPT images on cel light, caricature and texture; drew garbled text on one prop (b015), so check every still for stray text."
+  },
+  "glm-image": {
+   "repo": "zai-org/GLM-Image",
+   "pipeline": "GlmImagePipeline",
+   "diffusers": "0.37",
+   "licence": "MIT (Hugging Face model card cardData.license, read by the Mac 2026-11-30). Not gated.",
+   "min_vram_gb": 22,
+   "full_gpu_gb": 40,
+   "w": 1344,
+   "h": 768,
+   "call": {
+    "num_inference_steps": 50,
+    "guidance_scale": 1.5
+   },
+   "negative": false,
+   "note": "16B: a 9B autoregressive planner (GlmImageForConditionalGeneration) plus a 7B diffusion decoder. Call settings from the model card (50 steps, guidance 1.5); width and height must be multiples of 32. Released 2026-01. Not yet measured on our L4.",
+   "bakeoff": "L4 2026-12-01 (lawn origin-style test, same prompts): 264-351 s a still, peak 19.0 GB with model offload. Weakest of the three open models: bright generic cartoon, ignored the night and shadow lines, drew the word ZERO from the prompt's own 'ZERO text' line, and changed objects (a pen writing on a sheet, a ride-on lawn tractor)."
+  },
+  "ernie-image": {
+   "repo": "baidu/ERNIE-Image",
+   "pipeline": "ErnieImagePipeline",
+   "diffusers": "0.36",
+   "licence": "Apache-2.0 (Hugging Face model card cardData.license and LICENSE file, read by the Mac 2026-11-30). Not gated. baidu/ERNIE-Image-Turbo is the distilled one.",
+   "min_vram_gb": 20,
+   "full_gpu_gb": 40,
+   "w": 1344,
+   "h": 768,
+   "call": {
+    "num_inference_steps": 50,
+    "guidance_scale": 4.0,
+    "use_pe": false
+   },
+   "negative": false,
+   "note": "8B DiT, released 2026-04. Card settings: 50 steps, guidance 4. use_pe (its prompt enhancer) is off, so our prompt reaches the model unchanged; the trade-off is that the card's samples were made with it on. Not yet measured on our L4.",
+   "bakeoff": "L4 2026-12-01 (same test): 275-340 s a still, peak 16.8 GB with model offload. Mood and light right; weaker on details (a crouching pose, a clipboard for a folder) and plainer faces."
   }
  },
  "excluded": {

@@ -2,6 +2,34 @@
 
 The cel look is a vertical Short (or a long-form film) drawn like a 1940s–50s hand-inked cartoon cel and printed on film. It was set up in the cel style test (2026-11-27 to 2026-11-28) from frames of a reference video, described here in our own words. It is a style only: every film brings its own cast, palette and sets, and nothing is taken from the reference's characters.
 
+## Formats and fit
+
+| Format | Status | Notes |
+|---|---|---|
+| Long-form 16:9 | Made (porta-potty, an upload candidate) and boarded (lawn care) | Room for a lead and an antagonist in one frame, wide sets and props side by side. |
+| Short 9:16 | Made: porta-potty Shorts cut from the long-form, redrawn as native portrait stills | `"aspect": "portrait"`. Faces, hands and writing areas stay above the bottom 20%. |
+| Feed 4:5 | Untested | |
+
+It fits money stories about people who work with their hands: a sympathetic lead, one caricatured antagonist, and a drawn prop for every number. It is weak for topics with nothing physical to draw. Which stream uses it, and how it sits beside the other styles: `README.md`, "Which style for which format".
+
+## Specimens
+
+Our own frames, from the porta-potty episode, which is the closest we have come to the look so far.
+
+| 16:9 long-form | 9:16 Short |
+|---|---|
+| ![cel 16:9](images/cel/sample-16x9-longform.jpg) | ![cel 9:16](images/cel/sample-9x16-short.jpg) |
+
+| The antagonist's sheet | The lead's sheet |
+|---|---|
+| ![antagonist](images/cel/cast-sheet-antagonist.jpg) | ![lead](images/cel/cast-sheet-lead.jpg) |
+
+![The test Short's palette](images/cel/palette-strip.jpg)
+
+What drift looks like (lawn care b015, 2026-11-29): a smiling, round-faced lead, flat midday light, saturated green and a big blank tag. Nothing is wrong in the drawing, but the edge is gone. See "Drift and the origin" below.
+
+![drift](images/cel/drift-lawn-b015.jpg)
+
 ## Turn it on
 
 | Where | Setting | What it does |
@@ -61,6 +89,30 @@ Set `"weight": "bold"` on every screen. Special Elite has one weight, and on a p
 5. **No lettering without a drawn prop.** New films have panel callout cards off (references/longform.md, Panel callouts): a figure with no prop in the still to carry it means the still needs that prop, not a box beside it. Redraw or edit the still with the prop and its writing area, then letter it.
 
 `pace` and `check` treat each screen line like any other reveal: a line with no `"at"` is reported, and `pace --apply` cues it to the word that says its number. `check` compares a number on a prop with the narration, the same as a callout.
+
+## Drift and the origin (2026-11-30)
+
+Bradley's note on the lawn care boards: we drifted from the origin and lost the edge. The look's origin is an X post by treyscalez (2026-11-26) that shares a prompt and a 102 s vertical film. On 2026-11-30 the Mac saved the post's text and video for study only, in `content-factory-intake/xpost-2026-11-26-cel-origin/`. The prompt carries no licence, so none of its text goes into the engine. Gemini 4 Neon compared 34 of its frames with the lawn stills (`experiments/survive-year-1-lawn/review/style-origin/out/analysis.md`, machine text). It scored the lawn stills at about 28% of the origin. Most of the drift traces to the lawn episode's own prompt lines, not to the image model:
+
+- **No antagonist.** The lawn cast is two pleasant young men, so nothing asks for caricature. The porta-potty contractor (specimen above) carried the edge.
+- **"A clear margin of background on all four sides".** This came from the edge-cut fixes. It pushed every shot wide and empty. The origin crops tight and shoots low.
+- **"Round friendly face", "wide easy grin", "clean-shaven".** These took out the stubble ticks and the deadpan acting.
+- **Flat midday light and saturated lawn greens.** The origin keeps a large share of each frame in deep blue-violet shadow, from a low sun, a single window shaft or one practical lamp at night.
+- **Few people.** The origin puts a second character reacting, or a crowd, in many shots. The lawn boards rarely have more than one person.
+- **Big blank tags as the subject of a shot.** The writing area should sit on a prop inside the action.
+
+The grit restyle tested on 2026-11-29 (`review/style-grit/`) went the wrong way. It added dirt, sickness and bad teeth, and Bradley rejected it ("makes them look like meth addicts"). Edge is not dirt. It comes from caricature in the build and the face, hard low light with deep shadow, tight framing and deadpan acting.
+
+**The restore block, picked for the next episode.** Neon's restore block is in `experiments/survive-year-1-lawn/review/style-origin/out/style-block.md`. It adds a dealer antagonist and a reaction character to the lawn cast. Bradley chose the look of its Codex redraw for the government contracts episode on 2026-12-04 ("I actually like the redraw Codex did"). The film's version, with the rules below applied, is `experiments/survive-year-1-federal/STYLE-origin-restore.md`. The lawn episode is not being redrawn. Once that episode's boards prove the block, it replaces the prompt block above, and this section keeps only the rules that held.
+
+Trade-offs of the candidate:
+- Muted greens and deep shadow lose some bright colour at thumbnail size.
+- Dropping the margin rule brings back the risk of cut-off heads and tags. Each shot then needs its own safe-area line, and the edge check has to catch it.
+- A grotesque antagonist needs a real role in the story. Adding one only for the look reads as forced.
+
+Test results (2026-12-01, the same seven prompts in five models; sheets in `review/style-origin/sheets/`): ChatGPT images through Codex came closest to the origin. MOSS-Image was the best open model, but it drew garbled text on one prop. Nano Banana got the mood and kept generic faces. ERNIE-Image got the mood and slipped on details. GLM-Image was the weakest. Two lessons for prompts:
+- Neon's prompts end in "ZERO text, letters, numbers", and GLM-Image drew the word ZERO. Say what the surface has ("a plain cream tag"), never a shouted negative (picture-truth.md rule 14).
+- Without the margin rule, ChatGPT images cropped Andrew's head off the top of the frame twice, and every full-body view on the new cast sheets lost the top of the head. A shot whose figure acts needs "his whole head and cap inside the frame".
 
 ## What's enforced, and what isn't
 

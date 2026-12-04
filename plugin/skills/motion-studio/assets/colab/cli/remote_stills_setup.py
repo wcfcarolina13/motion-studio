@@ -29,8 +29,11 @@ import huggingface_hub as hub
 for n in range(6):
     alive()
     try:
-        P = hub.snapshot_download(M['repo'], allow_patterns=['model_index.json', 'scheduler/*', 'text_encoder/*', 'tokenizer/*',
-                                                             'processor/*', 'transformer/*', 'vae/*', '*.py'])
+        # every component folder model_index.json names (GLM-Image has vision_language_encoder/, ERNIE-Image pe/ and
+        # pe_tokenizer/; a fixed list left them out and the load failed after the download, 2026-11-30)
+        idx = json.load(open(hub.hf_hub_download(M['repo'], 'model_index.json')))
+        comps = [k for k, v in idx.items() if not k.startswith('_') and isinstance(v, list)]
+        P = hub.snapshot_download(M['repo'], allow_patterns=['model_index.json', '*.py'] + [f'{c}/*' for c in comps])
         break
     except Exception as e:
         if n == 5: raise
