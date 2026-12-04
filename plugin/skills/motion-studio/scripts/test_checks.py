@@ -3201,6 +3201,29 @@ class GlyphOverlap(unittest.TestCase):
                 self.assertLess(np.abs(fs[k].astype(int) - few[k].astype(int)).mean(), 1.0)
 
 
+class AlignRevoice(unittest.TestCase):
+    def test_new_audio_same_text_is_aligned_again(self):
+        # theoardley thread, 2026-12-04: a re-voice at another speed kept 26.6 s word times on a 20.6 s clip
+        import argparse, json, longform, align
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "narration").mkdir()
+            (film / "script.json").write_text(json.dumps({"title": "T", "segments": [{"id": "a", "narration": "Dig the pond."}]}))
+            clip = film / "narration" / "a.mp3"; clip.write_bytes(b"first voice")
+            calls = []
+            fake = lambda c, text, work=None, say_map=None: (calls.append(c) or [["Dig", 0, 0.3]], "whisper")
+            with unittest.mock.patch.object(align, "align_clip", fake), contextlib.redirect_stdout(io.StringIO()):
+                ns = argparse.Namespace(film=d, redo=False)
+                longform.cmd_align(ns); longform.cmd_align(ns)            # unchanged: aligned once
+                self.assertEqual(len(calls), 1)
+                clip.write_bytes(b"second voice, faster")
+                longform.cmd_align(ns)                                     # same text, new audio: aligned again
+                self.assertEqual(len(calls), 2)
+                w = json.loads((film / "narration" / "words.json").read_text())["a"]
+                w.pop("sha1"); (film / "narration" / "words.json").write_text(json.dumps({"a": w}))
+                longform.cmd_align(ns)                                     # an older words.json without a hash is kept
+                self.assertEqual(len(calls), 2)
+
+
 class ClipPanel(unittest.TestCase):
     """A video clip in a panel: frames drawn exactly per render frame (Survive Year 1 intro, Wan clips, 2026-11-25)."""
     def seg(self, **kw):

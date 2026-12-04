@@ -29,6 +29,32 @@ Files: `scripts/set3d.js` (the scene, including its pure-JS `.glb` loader), `scr
 - **pieces**: `{shape: box|cyl|cone|sphere|plane|disc|glb, at: [x, y, z], size, color, rot, outline, glow, shadow, sway, spin, drift, wrap}`. `at` is the base centre; `size` is `[w, h, d]` (cyl and cone `[diameter, h]`, sphere `[diameter]`, plane `[w, h]`, disc `[diameter]`). `color` is a palette key or a hex. `glow: true` is unlit (lamps, screens, windows with light behind them). `sway` rocks a piece about its base in degrees, `spin` turns it in degrees a second, and `drift: [vx, vz]` with `wrap: [min, max]` moves it along x on a loop (clouds, cars).
   - **`.glb` props**: `{"shape": "glb", "src": "props/vending.glb", ...}` (or shorthand `{"glb": "props/vending.glb", ...}`). By default the mesh is shifted so its bounding-box bottom centre sits at `at` (pass `"rawOrigin": true` to keep its native origin). Size defaults to native metres, or pass `"height": 1.85` (uniformly scales to that height), `"scale": 0.5` (or `[sx, sy, sz]`), or `"size": [w, h, d]`. Colours come from the `.glb`'s material `baseColorFactor` converted to `set3d`'s three-step toon shading, overridden by `"color"` (whole prop) or `"colors": {"<materialName>": "<paletteKey|#hex>"}`. Outlines use averaged vertex normals so sharp edges keep closed ink seams (`"outline": false` turns them off, or pass a thickness in metres).
 
+## Cut-open yard (PBR render, cutaway, workers, force arrows, callouts)
+
+A second look for set3d: a clean low-poly backyard under soft daylight, with the ground cut open like a cake so the viewer sees what happens below the lawn (a pond, a footing, a pipe). Studied from a public Short (styles/README.md, "Cut-open backyard diorama"); the house, worker, palette and props are our own primitives. Test film: a 22 s pond explainer (dig, water soaks away, shotcrete, the walls crack, rebar).
+
+```json
+{"id": "s1", "type": "set3d", "text": "...",
+ "data": {"render": "pbr", "set": "yard", "exposure": 1.05,
+          "cutaway": {"profile": [[-3, 0], [-3, -1.2], [-0.6, -1.2], [1.8, -2.4], [3, -2.4], [3, 0]],
+                      "stages": [{"at": "Dig", "dig": 1}, {"at": "hose", "water": 1}, {"at": "soaks", "water": 0.3},
+                                 {"at": "mud", "water": 0, "mud": 1}, {"at": "spray", "shell": 1, "mud": 0},
+                                 {"at": "cracks", "crack": 1}, {"at": "leaks", "leak": 1}, {"at": "steel", "rebar": 1}]},
+          "workers": [{"at": [-3.6, 0, 1.4], "face": 90, "keys": [{"at": "Dig", "act": "dig"}, {"at": "spray", "to": [-2, -1.2, 0], "act": "spray"}]}],
+          "arrows": [{"at": "pushes", "for": 2.5, "from": [0, -0.8, -2], "to": [2.6, -0.8, -2]}],
+          "callouts": [{"at": "forty", "for": 4.2, "text": "40 TONNES"}, {"at": "thirty", "for": 2.8, "y": 0.4, "text": "= 30 CARS"}],
+          "camera": [{"pos": [0, 3.4, 16.5], "look": [0, -0.4, -3], "fov": 52}, {"at": "spray", "pos": [-3, 0.9, 5], "look": [-2, -0.6, -2], "move": 0.3}]}}
+```
+
+- **render: "pbr"** swaps the toon ramp for standard (physically based) materials: rough, slightly bumped surfaces, ACES tone mapping, a gradient sky with haze fog, a hemisphere fill and a soft 4096 px sun shadow. Outlines are off in PBR unless a piece sets `outline`. Toon films are unchanged.
+- **set: "yard"** is a two-storey hip-roof house 10 m wide set back 9 m, with windows, a patio door, chimney, shrubs, trees and three far houses in the haze, on a lawn. Its colours are `S3.PALETTE_YARD` (sky, grass, topsoil, subsoil, concrete, water, mud, rebar, siding, roof, the worker's vest and hat).
+- **cutaway**: `profile` is the pit's cross-section as `[x, y]` points (y down from the lawn), extruded from `front` (2) to `pitBack` (-2.5); `width` (60) and `depth` (14) size the soil block. `stages` are keys of eight channels between 0 and 1, each easing over `over` seconds (0.8): `dig` (the pit opens; it starts at 1 unless a key sets it), `water` (level as a share of the pit's depth), `mud` (tints the water), `shell` (a concrete skin on the pit walls), `rebar` (a bar cage on the walls and floor), `crack` (lines on the back wall), `leak` (drops through the wall) and `rubble`.
+- **workers**: hard-hat figures built from primitives. `at` is `[x, y, z]`; keys take `to` (walk there, `walk` seconds or 1.3 m/s), `act` (stand, dig, spray, tie, walk) and `face` in degrees.
+- **arrows**: white force arrows that grow in 0.25 s on their word, hold `for` seconds and shrink away; `from` and `to` are 3D points.
+- **callouts**: a yellow number line in Nunito Black with a dark outline, high in the frame (`y` 0.35 of the height, `size` 0.045; the reference is 1008x1152 and may not be a crop of 9:16, so this placement is a first guess), popping in on its word and holding `for` seconds (3). They are SVG text, so `check`'s number, overlap, contrast and hold checks read them; a spoken amount should land as a callout on its word.
+- The workers, arrows and each cutaway stage are mirrored as proxy rects like the cast, so `check` counts a stage turning over as something new landing.
+- With `"captions": true` and `"caption_style": "word"` (longform.md) the film burns one word at a time, white with a thick black outline, centred at 65% of the height.
+
 ## Custom props with Forma (optional external CLI)
 
 For hard-surface props beyond primitives (vending machines, mowers, routers, vehicles, enclosures) or decimating CC0 meshes (Kenney, Quaternius, Poly Haven), [`forma-3d`](https://github.com/wrong-nebula/forma) generates watertight, named-material `.glb` files in milliseconds with zero GPU:
@@ -75,7 +101,7 @@ A new shot is cheap here (one camera key), which is why set3d can run near the b
 
 ## Trade-offs
 
-- three.js toon lighting is simpler than Blender's EEVEE: no ambient occlusion and harder shadow edges. In return every engine check (pace, cues, motion, page errors, contact sheet) works on set3d exactly as on other scenes, with no second renderer, no GPU and no install.
+- three.js toon lighting is simpler than Blender's EEVEE: no ambient occlusion and harder shadow edges. The PBR mode gets closer (soft shadows, tone mapping, haze) but still has no ambient occlusion or bounced light, so contact corners read lighter than in a path-traced render. In return every engine check (pace, cues, motion, page errors, contact sheet) works on set3d exactly as on other scenes, with no second renderer, no GPU and no install.
 - Cutouts are flat cards that turn to face the camera. A camera that circles a character shows the same side view, as in the genre; there is no true front view.
 - Sets default to primitives so every size stays explicit, while `.glb` pieces let you drop in watertight hard-surface props (from Forma or CC0 libraries) without textures or complex shader graphs.
 - Hands hold nothing yet; a prop is a set piece placed by the hand.
