@@ -344,7 +344,10 @@ def gate_real_assets(film, segs, step):
 # "stat_drift": a stat scene rises slowly from its count on, so a long stat never holds still (longform.html; 2026-11-25)
 # "callouts": false refuses panel callout cards; figures are lettered onto a drawn prop with a panel screen instead (the
 # owner found callout boxes "plastered-on", and on 2026-11-30: no callout boxes anywhere)
-ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True, "callouts": False}
+# "panel_ease": "linear" moves a panel camera at one speed from its first frame, so no shot opens from a standstill
+# (longform.html PANEL_EASE; lawn care final, 2026-12-04)
+ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True, "callouts": False, "panel_ease": "linear"}
+PANEL_EASES = ("inout", "linear", "out", "in")
 
 
 def callouts_on(film, sc):
@@ -1224,7 +1227,13 @@ def cmd_timeline(a):
           "grade": sc.get("grade", {"vignette": 0.35, "grain": 0}), "cues": cues, "type_scale": sc.get("type_scale", 1),
           "anticipate": bool(sc.get("anticipate", eng.get("anticipate", False))),
           "map_drift": sc.get("map_drift", eng.get("map_drift", False)),
-          "stat_drift": sc.get("stat_drift", eng.get("stat_drift", False))}
+          "stat_drift": sc.get("stat_drift", eng.get("stat_drift", False)),
+          "panel_ease": sc.get("panel_ease", eng.get("panel_ease", "inout"))}
+    for where, e in [("panel_ease", tl["panel_ease"])] + [(sg["id"], x) for sg in segs if sg.get("type") == "panel"
+                     for x in [(sg.get("data") or {}).get("ease"), ((sg.get("data") or {}).get("camera") or {}).get("ease")
+                               if isinstance((sg.get("data") or {}).get("camera"), dict) else None] if x is not None]:
+        if e not in PANEL_EASES:
+            problems.append(f"{where}: ease \"{e}\"; use one of {', '.join(PANEL_EASES)}")
     # the house collage style (house.js; longform.md "Collage style"): film-wide, off unless script.json says "collage"
     if sc.get("style"):
         tl["style"] = sc["style"]
@@ -3323,7 +3332,7 @@ def _final(a):
         import motioncheck
         floor, mf = motioncheck.check(motioncheck.windows(film / "out" / "silent-raw.mp4"))
         print(("PASS " if not mf else "FAIL ") + f"motion from frame 0, no 2 s hold, on the unfinished picture (floor {floor:.3f})"
-              + (": " + "; ".join(mf[:4]) if mf else ""))
+              + (f" ({len(mf)} stretch(es)):\n  " + "\n  ".join(mf) if mf else ""))
         ok = ok and not mf
     # the channel logo in its own colours wherever it appears: a style pack or grade must never recolour it
     import brand

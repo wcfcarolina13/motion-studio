@@ -3091,6 +3091,44 @@ class SameStillRun(unittest.TestCase):
         self.assertAlmostEqual(c_start[0], 1.0, places=3)                        # a new still starts its own move
 
 
+class PanelEase(unittest.TestCase):
+    """Lawn care final, 2026-12-04: the in-out ease opened 8 shots from a standstill, under final's motion floor."""
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_linear_opens_moving(self):
+        import json, longform, render
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            Image.new("RGB", (1920, 1080), (120, 140, 160)).save(film / "panels" / "yard.png")
+            Image.new("RGB", (1920, 1080), (160, 140, 120)).save(film / "panels" / "lot.png")
+            segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 4, "data": {"image": "panels/yard.png", "camera": "slow-push"}},
+                    {"id": "b", "type": "panel", "t0": 4, "t1": 8, "data": {"image": "panels/lot.png", "camera": "slow-push", "ease": "inout"}},
+                    {"id": "c", "type": "panel", "t0": 8, "t1": 12, "data": {"image": "panels/yard.png", "camera": "slow-push", "freeze": True}}]
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 12, "segments": segs, "panel_ease": "linear"}) + ";\n")
+            z = "([id, t]) => window.STUDIO.panelCam[id].at(t).z"
+            with render.Film(film) as f:
+                f.seek(1.0)
+                za = [f.page.evaluate(z, ["a", t]) for t in (0, 0.5, 2, 2.5)]
+                zb = [f.page.evaluate(z, ["b", t]) for t in (4, 4.5)]
+                zc = [f.page.evaluate(z, ["c", t]) for t in (11.3, 11.4, 11.5)]
+                self.assertFalse(f.errors)
+        import math
+        first, mid = math.log(za[1] / za[0]), math.log(za[3] / za[2])
+        self.assertAlmostEqual(first, mid, delta=mid * 0.02)              # the same speed in its first half second as mid-shot
+        self.assertGreater(first, math.log(1.14) / 8 * 0.95)
+        self.assertLess(math.log(zb[1] / zb[0]), first * 0.1)               # a panel's own "inout" still starts at rest
+        self.assertAlmostEqual(zc[1], zc[2], places=4)                     # a freeze still settles: held after it
+        self.assertAlmostEqual(zc[0], zc[1], places=4)
+
+    def test_linear_is_the_default_for_new_films(self):
+        import longform
+        self.assertEqual(longform.ENGINE_DEFAULTS["panel_ease"], "linear")
+        self.assertIn("linear", longform.PANEL_EASES)
+
+
 class TSheetAndHudOverlap(unittest.TestCase):
     def test_tsheet_marks_numbers(self):
         import argparse, json, longform
