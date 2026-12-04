@@ -26,7 +26,7 @@ Pick the style from the format and the stream first, then read its reference. "U
 | Paper cutouts in toon-lit 3D sets (2.5D) | Built, not yet used in a film (35° lens) | Built, not yet used in a film (58° lens) | Untested | None yet | Fast acted Shorts with many cheap camera cuts | Hero close-ups: cutouts are flat and turn side-on |
 | Sprite stacks | In a pixel film only | In a pixel film only | In a pixel film only | `examples/stack/` only | Turning pixel props inside a canvas-drawn pixel film | Any non-pixel look |
 
-K-factory's drama panels are a separate route (`longform.md`, "panel" and "Gemini route"), not a style in this catalogue yet. Longtok has no house style here yet either.
+K-factory's drama panels are a separate route (`longform.md`, "panel" and "Gemini route"), not a style in this catalogue yet.
 
 ## Specimens
 
