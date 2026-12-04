@@ -3186,6 +3186,46 @@ class GlyphOverlap(unittest.TestCase):
         self.assertFalse([h for h in hits if h[1] in ("CASH", "11,250")], hits)        # box overlap, a gap between the letters
         self.assertIn(("a", "WORDS", 'covered by text "CLASH"'), hits)                 # letters on letters still fail
 
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_tracker_label_over_its_count_passes(self):
+        # federal film, 2026-12-04: the tracker card is turned -0.8 degrees, so its texts fell back to their boxes and
+        # "WINS" read as overlapping "/ 7" in 5 segments
+        import json, longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            segs = [{"id": "a", "type": "statement", "t0": 0, "t1": 4, "data": {"text": "x"},
+                     "tracker": {"value": "0", "label": "Wins", "of": 7, "t": 0.2}},
+                    {"id": "b", "type": "statement", "t0": 4, "t1": 8, "data": {"text": "y"}, "tracker": {"value": "1", "t": 4.2}}]
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": segs}) + ";\n")
+            hits = longform.overlaps(film, segs, 0.25)
+        self.assertFalse([h for h in hits if h[1] in ("WINS", "0", "1", "/ 7")], hits)
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_turned_card_keeps_its_ink_band(self):
+        # the same label-over-figure layout on a card turned -0.8 degrees (the tracker's tilt) passes too
+        import json, longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            add = lambda i, x, y, size, txt: (f"if (!h.querySelector('#{i}')) {{ const e = document.createElementNS('http://www.w3.org/2000/svg', 'text');"
+                    f" e.id = '{i}'; e.setAttribute('x', {x}); e.setAttribute('y', {y}); e.setAttribute('font-size', {size});"
+                    f" e.setAttribute('font-family', 'Anton'); e.setAttribute('fill', '#000'); e.textContent = '{txt}'; h.appendChild(e); }}")
+            hook = ("<script>{const S = window.seek; window.seek = t => { S(t); const g = document.querySelector('#scenes > [data-seg=a]');"
+                    " let h = g.querySelector('#turn'); if (!h) { h = document.createElementNS('http://www.w3.org/2000/svg', 'g'); h.id = 'turn';"
+                    " h.setAttribute('transform', 'rotate(-0.8 700 600)'); g.appendChild(h); }"
+                    + add("lab", 700, 600, 30, "CASH") + add("val", 700, 695, 120, "11,250")
+                    + add("w1", 300, 900, 60, "WORDS") + add("w2", 320, 930, 60, "CLASH") + " };}</script>")
+            (film / "film.html").write_text(longform.TEMPLATE.read_text().replace("</body>", hook + "</body>"))
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            segs = [{"id": "a", "type": "statement", "t0": 0, "t1": 5, "data": {"text": "x"}}]
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 5, "segments": segs}) + ";\n")
+            hits = longform.overlaps(film, segs, 0.25)
+        self.assertFalse([h for h in hits if h[1] in ("CASH", "11,250")], hits)
+        self.assertIn(("a", "WORDS", 'covered by text "CLASH"'), hits)
+
     def test_many_frames_stream_decode(self):
         # lawn care r8 render --plan, 2026-12-04: a select naming 1,586 frames failed to build in ffmpeg 9.1
         import numpy as np, popdiag
