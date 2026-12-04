@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 FPS = 30
+SELECT_MAX = 200     # frames one select expression may name (video_frames)
 
 
 def video_frames(video, ks, w, h):
@@ -38,6 +39,24 @@ def video_frames(video, ks, w, h):
         n = int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_frames", "-show_entries",
                                 "stream=nb_read_frames", "-of", "csv=p=0", str(video)], capture_output=True, text=True, check=True).stdout.strip())
         return {-1: video_frames(video, [n - 1], w, h)[n - 1]}
+    if len(ks) > SELECT_MAX:
+        # a select of a few hundred eq() terms fails to build its filter graph ("Cannot allocate memory", ffmpeg 9.1;
+        # lawn care r8 render's probe asked for 1,586 frames): decode every frame up to the last wanted and keep those
+        import tempfile
+        want, fs, size = set(ks), {}, w * h * 3
+        errf = tempfile.TemporaryFile()        # a file, not a pipe: a full stderr pipe would stall ffmpeg while we read stdout
+        pr = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", str(ks[-1] + 1), "-vf",
+                               f"scale={w}:{h},format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                              stdout=subprocess.PIPE, stderr=errf)
+        n = 0
+        while (b := pr.stdout.read(size)) and len(b) == size:
+            if n in want:
+                fs[n] = np.frombuffer(b, np.uint8).reshape(h, w, 3)
+            n += 1
+        pr.stdout.close(); pr.wait(); errf.seek(0); err = errf.read(); errf.close()
+        if pr.returncode != 0 or len(fs) != len(want):
+            raise SystemExit(f"ffmpeg could not read {video} ({len(fs)} of {len(want)} frames): {err.decode()[-300:]}")
+        return fs
     sel = "+".join(f"eq(n\\,{k})" for k in ks)
     for keep in (["-fps_mode", "passthrough"], ["-vsync", "0"]):     # -vsync is gone from ffmpeg 7+, -fps_mode new in 5.1
         r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"select='{sel}',scale={w}:{h},format=rgb24",
