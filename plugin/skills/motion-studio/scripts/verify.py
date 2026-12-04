@@ -99,7 +99,7 @@ def verify(video, bpm=None, sheet_dest=None, bg=(11, 11, 11), allow=None, allow_
     if motion:                                              # a still opening or a long hold reads as a frozen video
         import motioncheck
         floor, mf = motioncheck.check(motioncheck.windows(video, mask=motion_mask), floor=motion_floor, stills=stills or ())
-        report(not mf, f"motion from frame 0, no 2 s hold (floor {floor:.3f})" + (": " + "; ".join(mf[:4]) if mf else ""))
+        report(not mf, f"motion from frame 0, no 2 s hold (floor {floor:.3f})" + (f" ({len(mf)} stretch(es)):\n  " + "\n  ".join(mf) if mf else ""))
 
     if bpm and sheet_dest:
         beat_sheet(video, bpm, sheet_dest)
