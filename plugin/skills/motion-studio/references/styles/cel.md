@@ -103,7 +103,7 @@ Bradley's note on the lawn care boards: we drifted from the origin and lost the 
 
 The grit restyle tested on 2026-11-29 (`review/style-grit/`) went the wrong way. It added dirt, sickness and bad teeth, and Bradley rejected it ("makes them look like meth addicts"). Edge is not dirt. It comes from caricature in the build and the face, hard low light with deep shadow, tight framing and deadpan acting.
 
-**Candidate block (under test, not the default).** Neon's restore block is in `experiments/survive-year-1-lawn/review/style-origin/out/style-block.md`. It adds a dealer antagonist and a reaction character to the lawn cast. The lawn episode keeps its current stills until Bradley picks a winner from the test sheets in `review/style-origin/sheets/`. When he does, the winning block replaces the prompt block above, and this section keeps only the rules that proved out.
+**The restore block, picked for the next episode.** Neon's restore block is in `experiments/survive-year-1-lawn/review/style-origin/out/style-block.md`. It adds a dealer antagonist and a reaction character to the lawn cast. Bradley chose the look of its Codex redraw for the government contracts episode on 2026-12-04 ("I actually like the redraw Codex did"). The film's version, with the rules below applied, is `experiments/survive-year-1-federal/STYLE-origin-restore.md`. The lawn episode is not being redrawn. Once that episode's boards prove the block, it replaces the prompt block above, and this section keeps only the rules that held.
 
 Trade-offs of the candidate:
 - Muted greens and deep shadow lose some bright colour at thumbnail size.
