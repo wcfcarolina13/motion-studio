@@ -1784,6 +1784,12 @@ class PanelCallouts(unittest.TestCase):
         self.assertEqual(len(longform.deadspace_flags([row])), 1)
         self.assertEqual(longform.deadspace_flags([dict(row, opt_out="the empty sky is the point")]), [])
         self.assertEqual(longform.deadspace_flags([dict(row, region=dict(row["region"], px=[300, 120]))]), [])
+        # one key figure per shot (2026-12-05): counts and percentages go, the first money amount stays unless one shows
+        sh = [dict(x, shown=False) for x in c]
+        self.assertEqual([x.get("value") or x.get("text") for x in longform.one_figure(sh)],
+                         ["U.S. Census Bureau", "$125 a week", "“you will hate February”"])
+        sh[3]["shown"] = True
+        self.assertEqual([x["kind"] for x in longform.one_figure(sh)], ["source", "note"])
 
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_cards_go_in_quiet_room_ride_the_camera_and_read(self):
@@ -3184,18 +3190,47 @@ class SpokenNumbers(unittest.TestCase):
                 {"id": "c", "type": "statement", "t0": 8, "t1": 12, "data": {"text": "About $900 a month"},
                  "words": words("And then it costs about $900 a month", 8.5)},
                 {"id": "d", "type": "statement", "t0": 12, "t1": 15, "data": {"text": "Roughly"},
-                 "words": words("Roughly ten trucks", 12.5), "unshown": "a rough count", "counter": {"value": "$5,000"}}]
+                 "words": words("Roughly ten trucks", 12.5), "unshown": "a rough count", "counter": {"value": "$5,000"}},
+                {"id": "e", "type": "statement", "t0": 15, "t1": 19, "data": {"text": "Then the repairs"},
+                 "words": words("It cost $3,000 and then $500 more", 15.5)}]
         with tempfile.TemporaryDirectory() as d:
             film = Path(d)
             shutil.copy(longform.TEMPLATE, film / "film.html")
             for f in longform.ENGINE_FILES:
                 shutil.copy(longform.HERE / f, film / f)
-            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 15, "segments": segs}) + ";\n")
-            rows = {r["seg"]: r["state"] for r in longform.number_sync(film, segs)}
-            line, fl = longform.number_flags(film, segs)
-        self.assertEqual(rows, {"a": "ok", "b": "missing", "c": "early", "d": "opted out"})
-        self.assertIn("1 of 3", line)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 19, "segments": segs}) + ";\n")
+            rows = [(r["seg"], r["state"]) for r in longform.number_sync(film, segs)]
+            line, fl = longform.number_flags(film, segs, "all")
+            line1, fl1 = longform.number_flags(film, segs)           # the default since 2026-12-05: one key figure per shot
+        self.assertEqual(rows, [("a", "ok"), ("b", "missing"), ("c", "early"), ("d", "opted out"), ("e", "missing"), ("e", "missing")])
+        self.assertIn("1 of 5", line)
         self.assertTrue(any(x.startswith("d: the counter card changes at the segment's start") for x in fl), fl)
+        # owner's pick 2026-12-05 ("One figure per shot"): the forty porta-potties are the picture's job, and shot e needs
+        # one of its two amounts, not both
+        self.assertIn("2 of 3 shot(s)", line1); self.assertIn("1 count(s) left to the picture", line1)
+        self.assertIn("1 further amount(s) not needed", line1)
+        self.assertFalse(any(x.startswith("b:") for x in fl1), fl1)
+        e = [x for x in fl1 if x.startswith("e:")]
+        self.assertEqual(len(e), 1); self.assertIn("\"$3,000\"", e[0]); self.assertIn("'$500'", e[0])
+        self.assertTrue(any(x.startswith("c:") and "before it's said" for x in fl1), fl1)      # early still counts
+
+    def test_money_and_one_figure(self):
+        import numbersync as n, longform
+        w = [[x, 0, 0] for x in "We paid twenty-five thousand dollars for forty trucks and forty bucks for $12 of gas".split()]
+        got = [(a["text"], n.is_money(w, a)) for a in n.spoken(w)]
+        self.assertEqual([m for _, m in got], [True, False, True, True], got)
+        rows = [{"seg": "s", "state": "missing", "money": True, "text": "$1"}, {"seg": "s", "state": "missing", "money": True, "text": "$2"},
+                {"seg": "s", "state": "missing", "money": False, "text": "7 bids"},
+                {"seg": "t", "state": "ok", "money": True, "text": "$3"}, {"seg": "t", "state": "missing", "money": True, "text": "$4"}]
+        self.assertEqual([r["state"] for r in longform.key_figures(rows)], ["missing", "beyond one", "count", "ok", "beyond one"])
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            self.assertEqual(longform.figures_mode(film, {}), "one")
+            (film / "engine.json").write_text(json.dumps({"figures": "all"}))
+            self.assertEqual(longform.figures_mode(film, {}), "all")
+            self.assertEqual(longform.figures_mode(film, {"figures": "one"}), "one")
+            with self.assertRaises(SystemExit):
+                longform.figures_mode(film, {"figures": "two"})
 
 
 class SameStillRun(unittest.TestCase):
@@ -3276,10 +3311,17 @@ class TSheetAndHudOverlap(unittest.TestCase):
                  "counter": {"value": "$4,860", "at": "$4,860"}, "data": {"image": "x.png"}},
                 {"id": "b", "chapter": "Year one", "type": "statement", "narration": "It costs $900 over three months.", "data": {"text": "Costs"}}]}))
             longform.cmd_tsheet(argparse.Namespace(film=d, all=True))
+            one = (film / "review" / "tsheet.md").read_text()
+            (film / "engine.json").write_text(json.dumps({"figures": "all"}))
+            longform.cmd_tsheet(argparse.Namespace(film=d, all=True))
             out = (film / "review" / "tsheet.md").read_text()
         self.assertIn("It costs **$900** over **three months**. (not on screen: $900, three months)", out)
         self.assertIn("counter: **$4,860** at", out)
         self.assertIn("3 spoken number(s) with nothing on screen", out)
+        # one key figure per shot (default): forty porta-potties is the picture's job; b says money and shows none
+        self.assertIn("It costs **$900** over **three months**. (not on screen: $900) |", one)
+        self.assertIn("made **$4,860**. |", one)
+        self.assertIn("1 shot(s) that say money and show none", one)
 
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hud_over_chart_text_is_caught(self):

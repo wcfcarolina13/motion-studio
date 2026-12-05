@@ -118,3 +118,23 @@ The owner's rules after the Survive Year 1 redraws (2026-11-27, "update the skil
 - **A/B sample 2.** The liftgate platform on m10b, a prop beside a person, faceless. All four takes were fixed and clean. Markup was the sharpest, with the best-attached arms (detail 0.70, likeness outside 0.94). Crop (0.51) and whole pasted (0.54) were soft, and the man was unchanged in all four.
 - **The default since then: `pair`.** On the ChatGPT route, `repair` runs markup and whole together, one take each, for 2 Codex images instead of the 3 crop takes it used before. Whichever passes the gate is kept. Each method won one sample, and one call of each covers both kinds of fault. Crop is the last resort (`--method crop`).
 - **Sharpen to match.** Every pasted redraw came back softer than the panel (detail 0.51 to 0.57). A redraw under 0.85 of the panel's detail on the paste margin is now unsharp-masked by the amount that brings it closest to the panel's (0.5 to 3), and `accept` pastes the same sharpened redraw. `--no-sharpen` turns this off.
+
+## 17. One figure per shot; counts are the picture (gate)
+
+The owner's pick on 2026-12-05, which replaces "every spoken number on screen at its word" (2026-11-27).
+
+- **One key figure per shot.** Put one number in a shot, and only when the picture can't show it: a money amount or a date. Letter it onto a prop in the shot on its word (a panel screen, the counter with `"at"`), as rule 9 and the panel screen rules say.
+- **Counts become the picture.** Seven bids are seven trucks in the yard, and fifteen offers are fifteen envelopes on the desk. Draw the number of things; don't write it.
+- **Labels come off.** Words such as NOT SELECTED or "rule of two" are stamped over a picture to explain it. Take them off and let the picture and the voice carry the point.
+- **Enforced.** Engine "figures" defaults to `"one"`, for old films as well as new, because the rule only flags less.
+  - `check` asks for one money amount on screen per shot that says money. It no longer flags counts, durations, percentages, or any amount past the first.
+  - A figure on screen before it is said still fails.
+  - `deadspace` suggests only the first money amount in a beat, plus quotes and sources.
+  - `tsheet` marks a shot that says money and shows none.
+  - `"figures": "all"` in script.json or engine.json brings back the old rule.
+- **Trade-offs.**
+  - Money is recognised by "$" or a money word ("dollars", "bucks", "grand"). A bare "twenty-five thousand" with no money word reads as a count.
+  - Dates aren't checked: a year the picture can't show is allowed, never required.
+  - The engine can't count the trucks in a still, so the count in the picture is checked in review, not by `check`.
+  - Labels are not detected. Taking them off is a review call.
+  - Quotes and named sources are still suggested by `deadspace`.
