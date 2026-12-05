@@ -1357,6 +1357,7 @@ class CodexEdit(unittest.TestCase):
             codex_stills.stamp(f"{d}/dst.png", "motion-studio-original", "originals/a2.png")
             note = codex_stills.paste_change({"id": "a2", "change": "x", "paste": [0.5, 0.2, 1, 0.8]}, f"{d}/dst.png", f"{d}/base.png", d)
             self.assertIn("pasted the change", note)
+            self.assertTrue(Path(d, "edits", "dst.png").exists())         # the raw edit, to redo the paste for free
             im = Image.open(f"{d}/dst.png")
             self.assertEqual(im.text["motion-studio-original"], "originals/a2.png"); self.assertEqual(im.text["motion-studio-paste"], "0.5,0.2,1,0.8")
             self.assertIsNone(codex_stills.paste_change({"id": "a3", "change": "x"}, f"{d}/dst.png", f"{d}/base.png", d))
@@ -1364,6 +1365,31 @@ class CodexEdit(unittest.TestCase):
                                                 {"id": "p2", "edit_from": "a", "change": "b", "paste": [0.6, 0, 0.4, 1]},
                                                 {"id": "p3", "edit_from": "a", "change": "b", "paste": True}], {})
             self.assertEqual([x.split(":")[0] for x in probs], ["p1", "p2"], probs)
+
+    def test_paste_has_no_box_edge_and_flags_cutoffs(self):
+        # federal v3, 2026-12-05: the feathered mask was cut by the box, so edits landed as rectangles, and things drawn
+        # past the box (a cap, a booklet, gloves) were cut off
+        import numpy as np, alt_paste
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            base = np.full((200, 200, 3), 120, np.uint8)
+            edit = base.copy(); edit[80:120, 30:90] = 10                  # a dark object across the box's left side at x=50
+            Image.fromarray(base).save(f"{d}/b.png"); Image.fromarray(edit).save(f"{d}/e.png")
+            rep = {}
+            alt_paste.paste(f"{d}/b.png", f"{d}/e.png", f"{d}/o.png", (0.25, 0.25, 0.75, 0.75), report=rep)
+            out = np.asarray(Image.open(f"{d}/o.png")).astype(int)
+            self.assertTrue((out[80:120, 50] == 120).all())               # at the box side: the base, no hard step
+            self.assertLess(abs(out[100, 51:53].mean() - 120), 70)          # and it ramps in from there
+            self.assertLess(out[100, 70].max(), 40)                         # well inside the box the change is whole
+            self.assertGreater(rep["crossing"], alt_paste.CROSS); self.assertTrue(any("cut off" in p for p in rep["problems"]))
+            rep = {}                                                        # a small change well inside: no problems
+            edit = base.copy(); edit[90:110, 90:110] = 10; Image.fromarray(edit).save(f"{d}/e.png")
+            alt_paste.paste(f"{d}/b.png", f"{d}/e.png", f"{d}/o.png", (0.25, 0.25, 0.75, 0.75), report=rep)
+            self.assertEqual(rep["problems"], [])
+            rep = {}                                                        # the whole box redrawn: a patch
+            edit = base.copy(); edit[50:150, 50:150] = 60; Image.fromarray(edit).save(f"{d}/e.png")
+            alt_paste.paste(f"{d}/b.png", f"{d}/e.png", f"{d}/o.png", (0.25, 0.25, 0.75, 0.75), report=rep)
+            self.assertTrue(any("pasted patch" in p for p in rep["problems"]), rep)
 
     def test_cast_and_props_in_every_prompt(self):
         # Survive Year 1, 2026-11-28: edits without the lead's description came back with strangers and a blue truck
