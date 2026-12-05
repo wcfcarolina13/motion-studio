@@ -19,6 +19,14 @@ source: ""
 - **Budget:** seconds per step · which steps may show screens · where the drop lands
 - **Ship gate:** a blind reader's thesis matches the one above.
 
+## Substance (script.json "substance"; `lines` refuses without it)
+
+- **New:** what this episode adds that the channel's last three didn't, in one sentence:
+- **Same situation, same outcome as an earlier episode?** (must be no):
+- **Stance:** the one position this episode takes:
+- **Stance signed off by:**
+- **Crowd opinion quoted and attributed, never said as ours?** (must be yes):
+
 ## Variety (from `_studio/ledger.md`)
 
 - Last film's signature move / track / sound palette:
