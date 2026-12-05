@@ -7,6 +7,10 @@
   html, body { margin: 0; padding: 0; }
   #stage { position: relative; overflow: hidden; }
   svg { position: absolute; inset: 0; }
+  /* text keeps its exact outlines at every scale: with the default hinting, lettering on a panel re-snaps to whole
+     pixels as the camera pushes and wiggles frame to frame (federal film, 2026-12-05; engine_drift stops a film whose
+     film.html lacks this) */
+  #svg text { text-rendering: geometricPrecision; }
 </style>
 </head>
 <body>
