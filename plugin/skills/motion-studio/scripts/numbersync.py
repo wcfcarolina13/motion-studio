@@ -209,6 +209,20 @@ def spoken(words):
     return out
 
 
+MONEY_WORDS = {"dollar", "dollars", "bucks", "grand", "cents"}
+
+
+def is_money(words, a):
+    """Whether a spoken amount from spoken(words) is money: written with "$", or said with a money word ("dollars",
+    "bucks", "grand") as its noun or right after it. The one-figure rule (picture-truth.md rule 17) keeps money on
+    screen and leaves counts to the picture."""
+    if "$" in a["text"]:
+        return True
+    n = len(a["text"].split())
+    after = [_clean(w[0]) for w in words[a["i"] + n:a["i"] + n + 1]]
+    return bool({_clean(x) for x in a["text"].split()[-1:]} & MONEY_WORDS or set(after) & MONEY_WORDS)
+
+
 SHOWN = re.compile(r"[−-]?\$?\d[\d,]*(?:\.\d+)?\s?(?:k|K|M|m|bn|B)?\b")
 
 

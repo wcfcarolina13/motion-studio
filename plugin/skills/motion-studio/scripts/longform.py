@@ -406,7 +406,22 @@ def gate_real_assets(film, segs, step):
 # owner found callout boxes "plastered-on", and on 2026-11-30: no callout boxes anywhere)
 # "panel_ease": "linear" moves a panel camera at one speed from its first frame, so no shot opens from a standstill
 # (longform.html PANEL_EASE; lawn care final, 2026-12-04)
-ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True, "callouts": False, "panel_ease": "linear"}
+# "figures": "one" keeps one key figure per shot, a money amount, and leaves counts to the picture (picture-truth.md
+# rule 17; the owner's pick, 2026-12-05). "all" is the older rule: every spoken number on screen at its word
+ENGINE_DEFAULTS = {"anticipate": True, "map_drift": True, "stat_drift": True, "callouts": False, "panel_ease": "linear",
+                   "figures": "one"}
+FIGURES = ("one", "all")
+
+
+def figures_mode(film, sc):
+    """"one" (one key figure per shot, the default for every film from 2026-12-05, old ones included, since it only
+    flags less) or "all" (every spoken number on screen): script.json "figures", else engine.json, else "one"."""
+    eng = film / "engine.json"
+    eng = json.loads(eng.read_text()) if eng.exists() else {}
+    v = sc.get("figures", eng.get("figures", "one"))
+    if v not in FIGURES:
+        raise SystemExit(f"\"figures\": {v!r} must be one of {', '.join(FIGURES)}")
+    return v
 PANEL_EASES = ("inout", "linear", "out", "in")
 
 
@@ -4621,10 +4636,21 @@ def page_warnings(film):
         return f.page.evaluate("window.STUDIO.warnings || []")
 
 
+def one_figure(cands):
+    """The candidates the one-figure rule leaves (picture-truth.md rule 17): quotes and sources, and the first money
+    amount unless one is already in the shot. Counts and percentages are dropped: the picture shows a count."""
+    import deadspace
+    money = [c for c in cands if c["kind"] == "stat" and deadspace.MONEY.fullmatch(str(c.get("value", "")))]
+    keep = [] if any(c["shown"] for c in money) else money[:1]
+    return [c for c in cands if c["kind"] in ("note", "source") or c in keep]
+
+
 def deadspace_scan(film, segs, sc):
     """One row per panel beat: {"id", "t0", "region" (deadspace.largest_quiet or None), "candidates" (each with
-    "shown"), "opt_out"}, with the camera read from the page so the region is what the frame shows the whole beat."""
+    "shown"), "opt_out"}, with the camera read from the page so the region is what the frame shows the whole beat.
+    Under "figures": "one" (the default) the numbers are cut to one key figure per beat (one_figure)."""
     import render, deadspace
+    one = figures_mode(film, sc) == "one"
     narr = {x["id"]: x.get("narration") or "" for x in sc.get("segments", [])}
     rows = []
     with render.Film(film) as f:
@@ -4642,6 +4668,8 @@ def deadspace_scan(film, segs, sc):
             cands = deadspace.candidates(narr.get(sg["id"], ""), sg.get("source"))
             for c in cands:
                 c["shown"] = bool(c.get("from")) or deadspace.covered(c, sg)   # the source line is on screen already
+            if one:
+                cands = one_figure(cands)
             rows.append({"id": sg["id"], "t0": sg["t0"], "region": region, "candidates": cands, "opt_out": sg.get("deadspace")})
     return rows
 
@@ -4666,7 +4694,8 @@ def number_sync(film, segs):
         for sg in segs:
             opt = sg.get("unshown")
             for a in numbersync.spoken(sg.get("words") or []):
-                row = {"seg": sg["id"], "text": a["text"].strip(".,;:"), "value": a["value"], "t": a["t"]}
+                row = {"seg": sg["id"], "text": a["text"].strip(".,;:"), "value": a["value"], "t": a["t"],
+                       "money": numbersync.is_money(sg.get("words") or [], a)}
                 if opt is True or isinstance(opt, str) or (isinstance(opt, list) and any(
                         numbersync.matches(a["value"], numbersync.on_screen([str(x)])) for x in opt)):
                     row["state"] = "opted out"
@@ -4774,8 +4803,26 @@ def cmd_pace(a):
             print(f"{len(es)} number(s) land on a word said before them: not changed (pace.md lists them)")
 
 
-def number_flags(film, segs):
-    """(report line, flags) for spoken numbers and the counter's word cues."""
+def key_figures(rows):
+    """The one-figure rule (picture-truth.md rule 17) over number_sync's rows, in place: a count (anything not money)
+    missing from the screen becomes "count" (the picture shows it); in a segment where a money amount is on screen at its
+    word, the other missing ones become "beyond one"; in a segment with none, the first missing one stays "missing" (the
+    key figure to show) and the rest become "beyond one". "early" stands: a figure on screen before it's said is wrong
+    either way."""
+    for r in rows:
+        if r["state"] == "missing" and not r.get("money"):
+            r["state"] = "count"
+    for seg in dict.fromkeys(r["seg"] for r in rows):
+        mine = [r for r in rows if r["seg"] == seg and r.get("money")]
+        shown = any(r["state"] == "ok" for r in mine)
+        for r in [r for r in mine if r["state"] == "missing"][(0 if shown else 1):]:
+            r["state"] = "beyond one"
+    return rows
+
+
+def number_flags(film, segs, figures="one"):
+    """(report line, flags) for spoken numbers and the counter's word cues. figures "one" (the default) asks for one
+    money figure per shot and leaves counts to the picture (key_figures); "all" asks for every spoken number."""
     flags = []
     for sg in segs:
         c = sg.get("counter")
@@ -4783,13 +4830,27 @@ def number_flags(film, segs):
             flags.append(f"{sg['id']}: the counter card changes at the segment's start, not on a word; give it \"at\" "
                          f"(the word its value is said on)")
     rows = number_sync(film, segs)
+    if figures == "one":
+        key_figures(rows)
     if not rows:
         return None, flags
-    n = {k: sum(r["state"] == k for r in rows) for k in ("ok", "missing", "early", "opted out")}
-    line = (f"spoken numbers on screen at their word ({NUM_BEFORE:g} s before to {NUM_AFTER:g} s after): {n['ok']} of "
-            f"{len(rows) - n['opted out']}" + (f", {n['opted out']} opted out" if n["opted out"] else ""))
+    n = {k: sum(r["state"] == k for r in rows) for k in ("ok", "missing", "early", "opted out", "count", "beyond one")}
+    if figures == "one":
+        shots = {r["seg"] for r in rows if r.get("money")}
+        line = (f"key figures (one money amount per shot, on screen {NUM_BEFORE:g} s before to {NUM_AFTER:g} s after its word): "
+                f"{len(shots) - n['missing']} of {len(shots)} shot(s); {n['count']} count(s) left to the picture, "
+                f"{n['beyond one']} further amount(s) not needed" + (f", {n['opted out']} opted out" if n["opted out"] else ""))
+    else:
+        line = (f"spoken numbers on screen at their word ({NUM_BEFORE:g} s before to {NUM_AFTER:g} s after): {n['ok']} of "
+                f"{len(rows) - n['opted out']}" + (f", {n['opted out']} opted out" if n["opted out"] else ""))
     for r in rows:
-        if r["state"] == "missing":
+        if r["state"] == "missing" and figures == "one":
+            others = [x["text"] for x in rows if x["seg"] == r["seg"] and x.get("money") and x is not r]
+            flags.append(f"{r['seg']}: no money figure on screen in this shot; \"{r['text']}\" is said at {r['t']:.1f} s. Letter the "
+                         f"one key figure onto a prop in the shot on its word (a panel screen, the counter with \"at\")"
+                         + (f"; it may be another of {', '.join(repr(x) for x in others)} instead" if others else "")
+                         + f", or opt out with \"unshown\": a reason")
+        elif r["state"] == "missing":
             flags.append(f"{r['seg']}: \"{r['text']}\" is said at {r['t']:.1f} s but isn't on screen then. Put it in the "
                          f"shot on its word (a callout, the counter with \"at\", a screen line), or opt out with "
                          f"\"unshown\": [\"{r['text']}\"] or a reason")
@@ -4925,13 +4986,15 @@ def cmd_tsheet(a):
             first = sc["segments"][0].get("chapter") if sc["segments"] else None
             rows = [s for s in segs if s.get("intro")] or [s for s in segs if s.get("chapter", first) == first]
     by_id = {s["id"]: s for s in sc["segments"]}
+    one = figures_mode(film, sc) == "one"
     cell = lambda x: str(x).replace("|", "/").replace("\n", " ").strip()
     bold = lambda txt: numbersync.SHOWN.sub(lambda m: f"**{m.group(0).rstrip()}**" + (" " if m.group(0).endswith(" ") else ""), txt)
     title = "T-sheet" if getattr(a, "all", False) else "Intro T-sheet"
     out = [f"# {title}: {sc.get('title', film.name)}", "",
            f"Subject: {', '.join(_subject_terms(sc)[0]) or '(set \"subject\" in script.json)'}. "
            f"Intro limit {INTRO_MAX:g} s; the first {MUTE_S:g} s must name the subject with the sound off. Spoken numbers "
-           f"are bold, and marked when nothing on screen in that segment shows them.", "",
+           + ("are bold; a shot that says money and shows none is marked with its first amount (one key figure per shot, "
+              "counts are the picture's job)." if one else "are bold, and marked when nothing on screen in that segment shows them."), "",
            "| time | id | audio | visual |", "|---|---|---|---|"]
     missing = 0
     for s in rows:
@@ -4952,9 +5015,14 @@ def cmd_tsheet(a):
             vis.append(f"callout: {co.get('value', '')} {co.get('text', '')}".strip())
         narr = str(src.get("narration", ""))
         shown_txt = deadspace.shown(src) + " " + " ".join(str(d.get(k, "")) for k in ("text", "label", "value"))
-        nums = numbersync.spoken([[w, 0, 0] for w in narr.split()])
+        ws = [[w, 0, 0] for w in narr.split()]
+        nums = numbersync.spoken(ws)
         have = numbersync.on_screen([shown_txt])
-        gone = [n["text"].strip(".,;:") for n in nums if not numbersync.matches(n["value"], have)]
+        gone = [n for n in nums if not numbersync.matches(n["value"], have)]
+        if one:             # one key figure per shot (rule 17): only a shot showing no money amount is short of one
+            money = [n for n in nums if numbersync.is_money(ws, n)]
+            gone = [] if any(n not in gone for n in money) else [n for n in gone if n in money][:1]
+        gone = [n["text"].strip(".,;:") for n in gone]
         missing += len(gone)
         audio = narr
         for n in nums:
@@ -4966,7 +5034,7 @@ def cmd_tsheet(a):
             audio += " (not on screen: " + ", ".join(gone) + ")"
         when = f"{s['t0']:.1f}-{s['t1']:.1f}" if s.get("t0") is not None else ""
         out.append(f"| {when} | {s['id']} | {cell(audio)} | {cell(bold('; '.join(vis)))} |")
-    out += ["", f"{missing} spoken number(s) with nothing on screen showing them."]
+    out += ["", f"{missing} shot(s) that say money and show none." if one else f"{missing} spoken number(s) with nothing on screen showing them."]
     name = "tsheet.md" if getattr(a, "all", False) else "intro-tsheet.md"
     (film / "review").mkdir(exist_ok=True)
     (film / "review" / name).write_text("\n".join(out) + "\n")
@@ -5095,11 +5163,12 @@ def _check(a, film):
     if a.deadspace:
         ds = deadspace_scan(film, segs, load_script(film))
         dflags = deadspace_flags(ds, callouts_on(film, load_script(film)))
-        report.append(f"dead space: {len(dflags)} of {len(ds)} panel beat(s) have quiet room and a number, quote or source not in the shot")
+        what = "a key figure" if figures_mode(film, load_script(film)) == "one" else "a number"
+        report.append(f"dead space: {len(dflags)} of {len(ds)} panel beat(s) have quiet room and {what}, quote or source not in the shot")
         flags += dflags
     # spoken numbers: each amount on screen at its word, and counter changes cued to words
     if a.numbers:
-        nline, nflags = number_flags(film, segs)
+        nline, nflags = number_flags(film, segs, figures_mode(film, load_script(film)))
         if nline:
             report.append(nline)
         flags += nflags
