@@ -2999,6 +2999,40 @@ class BeatSync(unittest.TestCase):
             self.assertIn("newer than", longform.stale_timeline(film))
 
 
+class ReleaseNotes(unittest.TestCase):
+    """2026-12-05, federal episode: 22 notes fixed in earlier versions were still open on the dashboard. A release closes
+    what it fixed, with a reply each, and refuses while any open note is unaccounted for."""
+    def test_release_closes_and_refuses(self):
+        import longform, preview
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "f").mkdir()
+            film, _ = SoundMatchesCut.film(None, Path(d) / "f")
+            (film / "film.html").write_text("<p>cut</p>")
+            longform.write_mix_stamp(film)
+            mk = lambda i, txt: {"id": i, "t": float(i), "where": "", "text": txt, "status": "open", "created": "2026-12-05 10:00:00"}
+            preview.save_notes(film, {"notes": [mk(1, "push too fast"), mk(2, "label too small"), mk(3, "wrong year")]})
+            plan = {"changes": ["slowed the push at 1 s", "bigger label"], "fixed": {"1": "slowed the push to 0.7x", "2": "label 64 px"}}
+            with self.assertRaises(SystemExit) as e:
+                preview.release(film, "v1", plan)
+            self.assertIn("note #3", str(e.exception))                    # an open note left out of the plan
+            self.assertEqual([n["status"] for n in preview.load_notes(film)["notes"]], ["open"] * 3)   # nothing changed
+            self.assertFalse(preview.snap_dirs(film))
+            plan["kept"] = {"3": "checking the year against the filing"}
+            v = preview.release(film, "v1", plan)
+            notes = {n["id"]: n for n in preview.load_notes(film)["notes"]}
+            self.assertEqual(notes[1]["status"], "done"); self.assertEqual(notes[1]["reply"], "v1: slowed the push to 0.7x")
+            self.assertEqual(notes[1]["closed_in"], "v1")
+            self.assertEqual(notes[3]["status"], "open"); self.assertEqual(notes[3]["ack"]["version"], "v1")
+            self.assertEqual(preview.info(film)["version"], "v1")           # the dashboard names the version it shows
+            self.assertEqual(v["changes"], plan["changes"])
+            self.assertIn("| 1 | 1.0 | push too fast | done | v1 |", (film / "review" / "notes-ledger.md").read_text())
+            self.assertEqual(preview.audit_notes(film), [])
+            with self.assertRaises(SystemExit):
+                preview.release(film, "v1", plan)                           # a version name is used once
+            with self.assertRaises(SystemExit) as e:
+                preview.release(film, "v2", {"changes": ["x"], "fixed": {}})
+            self.assertIn("note #3", str(e.exception))                     # kept last time still has to be listed
+
 class SoundMatchesCut(unittest.TestCase):
     """The sound under the picture is the cut's own (2026-11-28: the dashboard played a Nov 25 mix under a Nov 27 cut
     for weeks, and every sync complaint came from that)."""

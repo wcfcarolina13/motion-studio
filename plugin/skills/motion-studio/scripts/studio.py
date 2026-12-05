@@ -10,6 +10,7 @@
   studio.py blindpack <film> [--redo]                      packet for a blind reader (stills + on-screen text + prompt)
   studio.py serve <film> [--port 4173] [--launch]          live preview; --launch writes .claude/launch.json (Browser pane: preview_start "motion-studio")
   studio.py notes <film> [--all] [--resolve ID --reply "what changed"]   read / close the notes pinned in the preview
+  studio.py release <film> vN --plan plan.json            send a version: snapshot, close fixed notes, list changes
                  [--ack ID --reply "redrawing as seed 5"]   pick a note up: it shows as in progress, still open
   studio.py search music|sfx <category>                    Mixkit ids + titles for a category page (e.g. music house, sfx footsteps)
   studio.py fetch music|sfx <id> [<id> ...] | fetch kenney [<pack>]   download into the shared library + catalog
@@ -204,8 +205,28 @@ def cmd_notes(a):
     elif a.resolve is not None:
         n = preview.resolve_note(film, a.resolve, a.reply or "done")
         print(f"#{n['id']} done: {n['reply']}")
+    elif a.audit:
+        left = preview.audit_notes(film)
+        for n in left:
+            print(f"#{n['id']} open since before the last release, neither closed nor kept by it: {n['text'][:80]}")
+        if left:
+            raise SystemExit(1)
+        print("every note is closed or kept by the last release")
     else:
         preview.list_notes(film, show_all=a.all)
+
+
+def cmd_release(a):
+    """Send the owner a version: snapshot, close what it fixed, mark what it keeps, print the change list."""
+    import preview
+    film = film_dir(a.film)
+    plan = json.loads(Path(a.plan).read_text())
+    v = preview.release(film, a.version, plan)
+    print(f"{v['version']} is ready ({v['snap']}); press R on the dashboard to load it.")
+    print("What changed:")
+    for c in v["changes"]:
+        print(f"- {c}")
+    print(f"Closed {len(v['closed'])} note(s) with replies; {len(v['kept'])} still open with why. Ledger: review/notes-ledger.md")
 
 
 def cmd_gate(a):
@@ -369,7 +390,12 @@ def main():
     p.add_argument("--lan", action="store_true", help="also open on the home network (the owner's phone), behind a key in the link"); p.set_defaults(fn=cmd_serve)
     p = sp.add_parser("notes"); p.add_argument("film"); p.add_argument("--all", action="store_true"); p.add_argument("--resolve", type=int)
     p.add_argument("--ack", type=int, help="mark a note in progress (stays open) with --reply saying what is being done")
-    p.add_argument("--reply"); p.set_defaults(fn=cmd_notes)
+    p.add_argument("--reply"); p.add_argument("--audit", action="store_true", help="fail when a note is open from before the last release and it didn't keep it")
+    p.set_defaults(fn=cmd_notes)
+    p = sp.add_parser("release", help="publish a version for review: snapshot, close the notes it fixed, list what changed")
+    p.add_argument("film"); p.add_argument("version", help="v1, v2, ..."); p.add_argument("--plan", required=True,
+        help='JSON: {"changes": ["..."], "fixed": {"<note id>": "what changed"}, "kept": {"<note id>": "why it is still open"}}')
+    p.set_defaults(fn=cmd_release)
     p = sp.add_parser("gate"); p.add_argument("film"); p.add_argument("take", nargs="?", help="the take's path in the film folder")
     p.add_argument("--question", help="the note's own question"); p.add_argument("--why", default="")
     v = p.add_mutually_exclusive_group(); v.add_argument("--pass", dest="ok", action="store_true", default=None)

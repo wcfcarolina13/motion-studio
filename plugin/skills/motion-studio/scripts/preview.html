@@ -151,7 +151,7 @@ function sceneAt(x) { return S ? (S.scenes.find(s => x >= s.from && x < s.to) ||
 
 async function init() {
   info = await (await fetch("/api/info")).json();
-  $("name").textContent = info.film;
+  $("name").textContent = info.film + (info.version ? " · " + info.version : "");
   document.title = info.film + " · motion-studio";
   loadFilm(0);
   loadNotes(); loadReview();
@@ -161,7 +161,7 @@ async function init() {
 }
 
 async function loadFilm(keepT) {
-  try { info = await (await fetch("/api/info")).json(); } catch (e) {}
+  try { info = await (await fetch("/api/info")).json(); $("name").textContent = info.film + (info.version ? " · " + info.version : ""); } catch (e) {}
   const bar = $("stalemix");
   // the server rebuilds a stale mix by itself and says so; when it lands, the new-cut bar offers it
   bar.textContent = !info.mix_stale ? "" : /^rebuilding/.test(info.mix_stale) ? "Sound: " + info.mix_stale + ". The bar at the bottom offers it when it's ready (R)."
