@@ -4118,6 +4118,25 @@ def sample_film(film, total, step, pace=True):
     return out, keys
 
 
+def join_across_cuts(runs):
+    """One run for a text that stays put across a cut. A figure lettered onto a prop in two altered states of one still,
+    or carried from one segment into the next, is drawn by a new element on each side, so it showed as two short runs
+    and each was flagged as too brief to read (federal episode v3, 2026-12-05: four false flags). A run that starts on
+    the very sample another ended, with the same string at the same place and size (within 2 px or 2%), continues it."""
+    near = lambda a, b: abs(a - b) <= max(2, 0.02 * max(abs(a), abs(b)))
+    runs = sorted(runs, key=lambda r: r[1][0][0])
+    out = []
+    for seg, smp, end in runs:
+        r0 = smp[0][1]
+        prev = next((o for o in out if o[2] == smp[0][0] and o[1][-1][1][2] == r0[2] and o[1][-1][1][3] and r0[3]
+                     and all(near(o[1][-1][1][i], r0[i]) for i in (4, 5, 6, 7))), None)
+        if prev:
+            prev[1] = prev[1] + smp; prev[2] = end
+        else:
+            out.append([seg, smp, end])
+    return out
+
+
 def text_holds(samples, total, chapter_ends, step):
     """The on-screen text sheet: every block of reading text, when it is fully shown in its final state, and how long it
     holds there. Sampled every `step` seconds (sample_film). A text element's final state is its last shown string and size; it is
@@ -4135,6 +4154,7 @@ def text_holds(samples, total, chapter_ends, step):
         for tid, r in now.items():
             live.setdefault(tid, [r[1], []])[1].append((t, r))
     runs += [v + [total] for v in live.values()]
+    runs = join_across_cuts(runs)
     lines = []
     for seg, samples, t_end in runs:
         # readable stretches: fully shown, moving under 60 px/s, one string and one size throughout; the last one is the
@@ -5203,6 +5223,42 @@ def mix_distance(a, b):
     return sum(abs(a.get(k, 0) - b.get(k, 0)) for k in set(a) | set(b)) / 2
 
 
+def previous_mix(pf):
+    """(mix, where it came from) for the previous episode at pf, or (None, why not). pf may be its film folder, a folder
+    above it (the episode's working folder, searched one level down), or a technique_mix.json. A film with neither
+    out/technique_mix.json nor timeline.js (a cut finished before #233, its timeline cleared) is estimated from
+    script.json and its narration clips' lengths, plus any segment "hold"."""
+    if pf.is_file():
+        try:
+            return json.loads(pf.read_text()), pf.name
+        except ValueError:
+            return None, f"{pf.name} is not JSON"
+    cands = [pf] + sorted(d for d in pf.glob("*") if d.is_dir() and ((d / "script.json").exists() or (d / "timeline.js").exists()))
+    for d in cands:
+        try:
+            return json.loads((d / "out" / "technique_mix.json").read_text()), f"{d.name}/out/technique_mix.json"
+        except (OSError, ValueError):
+            pass
+        if (d / "timeline.js").exists():
+            try:
+                return technique_mix(load_timeline(d)["segments"]), f"{d.name}/timeline.js"
+            except Exception:
+                pass
+    for d in cands:
+        if (d / "script.json").exists():
+            try:
+                sc, t, segs = load_script(d), 0.0, []
+                for x in sc.get("segments", []):
+                    clip = d / "narration" / f"{x['id']}.mp3"
+                    n = (duration(clip) if clip.exists() else 0.0) + float(x.get("hold") or 0)
+                    segs.append(dict(x, t0=t, t1=t + n)); t += n
+                if t > 0:
+                    return technique_mix(segs), f"{d.name}/script.json and its narration clips (estimated)"
+            except Exception:
+                pass
+    return None, "no out/technique_mix.json, timeline.js, or script.json with narration clips there or one folder down"
+
+
 def technique_flags(film, segs, sc):
     """(report line, flags): one technique over TECH_MAX of the runtime, and the same mix as the previous episode
     (script.json "previous": the path to its film folder). Writes out/technique_mix.json for the next episode."""
@@ -5219,14 +5275,11 @@ def technique_flags(film, segs, sc):
     prev = sc.get("previous")
     if prev:
         pf = (film / prev).resolve()
-        old = None
-        try:
-            old = json.loads((pf / "out" / "technique_mix.json").read_text())
-        except (OSError, ValueError):
-            try:
-                old = technique_mix(load_timeline(pf)["segments"])
-            except Exception:
-                flags.append(f"technique mix: can't read the previous episode at {prev} (no out/technique_mix.json or timeline.js)")
+        old, how = previous_mix(pf)
+        if not old:
+            flags.append(f"technique mix: can't read the previous episode at {prev}: {how}")
+        else:
+            line += f" (previous from {how})"
         if old:
             dist = mix_distance(mix, old)
             line += f"; {dist:.0%} apart from {pf.name}"
