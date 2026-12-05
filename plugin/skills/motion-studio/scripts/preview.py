@@ -179,7 +179,8 @@ def info(film):
     snap = publish(film)
     base = f"/w/{snap.name}/"
     SEEN[snap.name] = time.time()
-    return dict({"film": film.name, "snap": snap.name, "url": base + "film.html", "cut": cut_of(snap)}, **sound(film, base, snap))
+    return dict({"film": film.name, "snap": snap.name, "version": version_of(film, snap.name), "url": base + "film.html",
+                 "cut": cut_of(snap)}, **sound(film, base, snap))
 
 
 def cut_of(film):
@@ -665,3 +666,97 @@ def resolve_note(film: Path, note_id: int, reply: str):
             save_notes(film, data)
             return n
     raise SystemExit(f"no note #{note_id}")
+
+
+# ── releases: each cut the owner is sent is a version (v1, v2, ...) with a list of what changed, and every note it fixed
+# is closed on the dashboard with a one-line reply in the same step, so "hide done" clears them. 2026-12-05 (federal
+# episode): 22 notes fixed in earlier versions were still open, and he asked to "deal with the notes cleanly".
+
+def versions_path(film):
+    return film / "review" / "versions.json"
+
+
+def load_versions(film):
+    p = versions_path(film)
+    return json.loads(p.read_text()) if p.exists() else {"versions": []}
+
+
+def version_of(film, snap_name):
+    """The version label of the snapshot a page shows, or None for a cut that was never released."""
+    return next((v["version"] for v in reversed(load_versions(film)["versions"]) if v.get("snap") == snap_name), None)
+
+
+def release_problems(notes, plan):
+    """Why a release plan can't go out: every open note must be listed as fixed (closed now, with what changed) or
+    kept (stays open, with why or what's next), so no note is left open by oversight; a fixed id must be a note."""
+    fixed = {int(k): str(v).strip() for k, v in (plan.get("fixed") or {}).items()}
+    kept = {int(k): str(v).strip() for k, v in (plan.get("kept") or {}).items()}
+    ids = {n["id"]: n for n in notes}
+    out = [f"note #{i} is in both fixed and kept" for i in sorted(set(fixed) & set(kept))]
+    out += [f"no note #{i}" for i in sorted((set(fixed) | set(kept)) - set(ids))]
+    out += [f"note #{i}: give a one-line reply" for i, r in {**fixed, **kept}.items() if not r]
+    left = [n for n in notes if n["status"] == "open" and n["id"] not in fixed and n["id"] not in kept]
+    out += [f"note #{n['id']} ({n['t']:.1f} s: {n['text'][:60]}) is open and not in the plan: list it as fixed or kept" for n in left]
+    if not [c for c in plan.get("changes") or [] if str(c).strip()]:
+        out.append("the plan has no \"changes\": the list of what changed that goes out with the version")
+    return out
+
+
+def release(film: Path, version: str, plan: dict):
+    """Publish a version: a fresh snapshot of the whole cut on disk (publish), every fixed note closed with its reply,
+    every kept note marked in progress with why, review/versions.json and review/notes-ledger.md written. Refuses,
+    changing nothing, when the plan leaves an open note out, the version name is taken, or the disk isn't a whole cut."""
+    if not re.fullmatch(r"v\d+[a-z]?", version):
+        raise SystemExit(f"version {version!r}: write it as v1, v2, ... (v12b for a patch)")
+    vers = load_versions(film)
+    if any(v["version"] == version for v in vers["versions"]):
+        raise SystemExit(f"{version} is already released; use the next number")
+    with LOCK:
+        data = load_notes(film)
+        bad = release_problems(data["notes"], plan)
+        if bad:
+            raise SystemExit("release refused:\n  " + "\n  ".join(bad))
+        st = state(film, remix=False)
+        if not st["ready"]:
+            raise SystemExit(f"release refused: the files on disk are not a whole cut ({st['why']})")
+        snap = publish(film, force=True)
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        fixed = {int(k): str(v).strip() for k, v in (plan.get("fixed") or {}).items()}
+        kept = {int(k): str(v).strip() for k, v in (plan.get("kept") or {}).items()}
+        for n in data["notes"]:
+            if n["id"] in fixed and n["status"] == "open":
+                n.update(status="done", reply=f"{version}: {fixed[n['id']]}", resolved=now, closed_by="release", closed_in=version)
+                n.pop("ack", None)
+            elif n["id"] in kept:
+                n["ack"] = {"text": f"{version}: {kept[n['id']]}", "at": now, "version": version}
+        save_notes(film, data)
+    vers["versions"].append({"version": version, "snap": snap.name, "made": now, "cut": cut_of(snap),
+                             "changes": [str(c).strip() for c in plan["changes"] if str(c).strip()],
+                             "closed": sorted(fixed), "kept": sorted(kept)})
+    versions_path(film).parent.mkdir(parents=True, exist_ok=True)
+    versions_path(film).write_text(json.dumps(vers, indent=2, ensure_ascii=False) + "\n")
+    write_ledger(film, data["notes"], vers["versions"])
+    return vers["versions"][-1]
+
+
+def write_ledger(film, notes, versions):
+    """review/notes-ledger.md: one row per note, with where it stands and the version that closed it."""
+    esc = lambda x: str(x).replace("|", "\\|").replace("\n", " ")
+    rows = ["| # | t | note | status | closed in | reply |", "|---|---|---|---|---|---|"]
+    for n in sorted(notes, key=lambda n: n["id"]):
+        st = "in progress" if n["status"] == "open" and n.get("ack") else n["status"]
+        reply = n.get("reply") or (n.get("ack") or {}).get("text", "")
+        rows.append(f"| {n['id']} | {n['t']:.1f} | {esc(n['text'])} | {st} | {n.get('closed_in', '')} | {esc(reply)} |")
+    head = [f"# Notes ledger: {film.name}", "", "Versions: " + (", ".join(f"{v['version']} ({v['made']})" for v in versions) or "none"), ""]
+    (film / "review" / "notes-ledger.md").write_text("\n".join(head + rows) + "\n")
+
+
+def audit_notes(film):
+    """Open notes written before the last release that it neither closed nor marked kept: each one is a fix that went
+    out unannounced or a note that was dropped. [] when every note is accounted for."""
+    vers = load_versions(film)["versions"]
+    if not vers:
+        return []
+    last = vers[-1]
+    return [n for n in load_notes(film)["notes"] if n["status"] == "open" and n.get("created", "") <= last["made"]
+            and (n.get("ack") or {}).get("version") != last["version"]]
