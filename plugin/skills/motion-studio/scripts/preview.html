@@ -236,11 +236,12 @@ function tick() {
 // The page never reloads by itself: the owner keeps watching and noting the cut he has while a thread edits the film
 // (2026-12-05: "I can't use the dashboard when you're working"). When the files on disk change, a bar says so; once
 // they make a whole cut again (the server's "ready": timeline matches the script, the mix is this cut's), it offers
-// the new cut, and R or the button loads it at the same moment. His sound is a frozen copy of what he loaded.
+// the new cut, and R or the button loads it at the same moment. What he loaded is a snapshot folder the server made
+// (preview.py publish()): pictures, sound and note stills all come from it, so nothing a thread writes reaches him.
 let newer = false;
 async function poll() {
   try {
-    const st = await (await fetch("/api/state")).json();
+    const st = await (await fetch("/api/state?snap=" + encodeURIComponent((info && info.snap) || ""))).json();
     if (!lastMtime) lastMtime = st.mtime;
     newer = newer || st.mtime > lastMtime + 1e-6;
     const bar = $("newcut");
@@ -372,7 +373,7 @@ $("noteForm").addEventListener("submit", async e => {
   if (!text) return;
   const sc = sceneAt(t);
   await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ t, text, region, cut: info.cut, where: (sc ? sc.name : "") + barBeat(t).replace(" · ", " ") }) });
+    body: JSON.stringify({ t, text, region, cut: info.cut, snap: info.snap, where: (sc ? sc.name : "") + barBeat(t).replace(" · ", " ") }) });
   $("noteText").value = ""; $("noteText").blur(); setRegion(null); loadNotes();
 });
 $("noteText").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("noteForm").requestSubmit(); } });

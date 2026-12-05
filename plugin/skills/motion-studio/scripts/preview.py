@@ -2,8 +2,10 @@
 
 Serves preview.html at "/" (the Browser pane only accepts an origin), the film's folder tree under /w/,
 and a small API:
-  GET  /api/info            film name, film URL, sound URL (out/mix.wav when it is this cut's, else out/narration.wav) and why
-  GET  /api/state           newest source time, whether the files on disk are a whole cut ("ready") and why not, and the cut
+  GET  /api/info            film name, the review snapshot shown (publish(): a frozen copy of the last whole cut, so edits
+                            on disk never reach a loaded page), its film URL, sound URL (out/mix.wav when it is this cut's,
+                            else out/narration.wav) and why
+  GET  /api/state[?snap=]   newest source time, whether the files on disk are a whole cut ("ready") and why not, and the cut
                             (the page polls it and offers a reload; it never reloads by itself, so the owner can keep
                             watching and noting while a thread edits)
   GET  /api/mtime           newest mtime of the film's sources and mix (older pages)
@@ -74,30 +76,110 @@ def start_remix(film, why):
     return True
 
 
-def frozen(film, rel, keep=3):
-    """A hard link to out/<rel> under review/dash/, named by its inode and time, so the page keeps hearing the sound it
-    loaded while a thread writes a new one (every engine write is a temp file swapped in by rename, atomicfile.py, so the
-    old inode stays whole). Falls back to a copy where links aren't allowed. Keeps the newest `keep`."""
+SNAP_KEEP = 3            # snapshots kept besides any a page has polled in the last SNAP_HELD seconds
+SNAP_HELD = 120
+SNAP_COPY = 2 << 20      # files up to this size are copied; larger ones (stills, clips, sound) are hard-linked
+SNAP_LOCK = threading.Lock()
+SEEN = {}                # snapshot folder name -> last time a page said it was showing it (/api/state?snap=)
+
+
+def snap_dirs(film):
+    """This film's review snapshots, oldest first."""
+    pat = re.compile(re.escape(f".{film.name}-review-") + r"(\d+)$")
+    found = [(int(m.group(1)), p) for p in film.parent.iterdir() if (m := pat.match(p.name)) and p.is_dir()]
+    return [p for _, p in sorted(found)]
+
+
+def _snap_files(film):
+    """(relative path, stat) of everything a cut's page can load: the film folder minus review/, notes.json, dotfiles and
+    out/'s subfolders (parts, scale, share: render and check output nothing in film.html reads)."""
+    out = []
+    for dp, dns, fns in os.walk(film):
+        d = Path(dp)
+        rel = d.relative_to(film)
+        dns[:] = sorted(n for n in dns if not n.startswith(".") and not (rel == Path(".") and n == "review")
+                        and rel != Path("out") and n != "__pycache__")
+        for n in sorted(fns):
+            if n.startswith(".") or (rel == Path(".") and n == "notes.json"):
+                continue
+            st = (d / n).stat()
+            out.append((str(rel / n), st))
+    return out
+
+
+def _fingerprint(files):
+    import hashlib
+    h = hashlib.sha1()
+    for rel, st in files:
+        h.update(f"{rel}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()
+
+
+def publish(film, force=False):
+    """The review copy the page shows: a sibling folder .<film>-review-<n> holding this cut's files, so a thread editing
+    the film can't change what the owner is watching (2026-12-05: "I can't use the dashboard when you're working").
+    It sits beside the film so the page's ../ links (the engine's kit.js, three.min.js) resolve as they do for the film.
+    Small files are copied; larger ones are hard-linked, which holds because every engine write of a still, clip or
+    sound is a temp file swapped in by rename (atomicfile.py, codex_stills), so the link keeps the old bytes.
+    Returns the newest snapshot when the disk matches it, or when the disk is mid-edit (state() not ready), so a page
+    opened during an edit gets the last whole cut; a new one is made only from a whole cut (or when there is none yet,
+    or with force). Old snapshots go once SNAP_KEEP newer ones exist and no page has polled them for SNAP_HELD s."""
     import shutil
-    src = film / rel
-    st = src.stat()
-    d = film / "review" / "dash"
-    d.mkdir(parents=True, exist_ok=True)
-    dst = d / f"{src.stem}-{st.st_ino}-{st.st_mtime_ns}{src.suffix}"
-    if not dst.exists():
-        tmp = dst.with_name("." + dst.name)
-        try:
-            os.link(src, tmp)
-        except OSError:
-            shutil.copy2(src, tmp)
+    with SNAP_LOCK:
+        snaps = snap_dirs(film)
+        files = _snap_files(film)
+        fp = _fingerprint(files)
+        last = snaps[-1] if snaps else None
+        if last is not None:
+            try:
+                if json.loads((last / ".snapshot.json").read_text()).get("fingerprint") == fp:
+                    return last
+            except (OSError, ValueError):
+                pass
+            if not force and not state(film, remix=False)["ready"]:
+                return last
+        n = 1 + max((int(p.name.rsplit("-", 1)[1]) for p in snaps), default=0)
+        dst = film.parent / f".{film.name}-review-{n}"
+        tmp = film.parent / f".{film.name}-review-{n}.part"
+        shutil.rmtree(tmp, ignore_errors=True)
+        for rel, st in files:
+            src, to = film / rel, tmp / rel
+            to.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if st.st_size > SNAP_COPY:
+                    os.link(src, to)
+                else:
+                    shutil.copy2(src, to)
+            except FileNotFoundError:          # deleted mid-walk: the cut simply doesn't have it
+                continue
+            except OSError:
+                shutil.copy2(src, to)
+        (tmp / ".snapshot.json").write_text(json.dumps({"fingerprint": fp, "cut": cut_of(film),
+                                                       "made": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
         os.replace(tmp, dst)
-    olds = sorted((p for p in d.glob(f"{src.stem}-*{src.suffix}") if p != dst), key=lambda p: p.stat().st_mtime, reverse=True)
-    for p in olds[keep - 1:]:
-        try:
-            p.unlink()
-        except OSError:
-            pass
-    return str(dst.relative_to(film))
+        shutil.rmtree(film / "review" / "dash", ignore_errors=True)     # the per-file sound copies this replaced
+        now = time.time()
+        olds = snap_dirs(film)[:-SNAP_KEEP]
+        for p in olds:
+            if now - SEEN.get(p.name, 0) > SNAP_HELD:
+                shutil.rmtree(p, ignore_errors=True)
+                SEEN.pop(p.name, None)
+        return dst
+
+
+def snapshot_of(film, name):
+    """The snapshot folder a page names, if it is one of this film's and still there."""
+    if not name:
+        return None
+    return next((p for p in snap_dirs(film) if p.name == name), None)
+
+
+def info(film):
+    """/api/info: the snapshot to show, its film page and sound, and its cut."""
+    snap = publish(film)
+    base = f"/w/{snap.name}/"
+    SEEN[snap.name] = time.time()
+    return dict({"film": film.name, "snap": snap.name, "url": base + "film.html", "cut": cut_of(snap)}, **sound(film, base, snap))
 
 
 def cut_of(film):
@@ -110,7 +192,7 @@ def cut_of(film):
         return {"sha": None, "duration": None}
 
 
-def state(film):
+def state(film, remix=True):
     """For the page's poll: the newest source time, and whether what is on disk now is a whole cut a reload can show
     (timeline.js matches script.json, and the mix is this cut's or there is none, and no rebuild is running). While a
     thread is mid-edit the page keeps the cut it has and says a new one is being made."""
@@ -123,32 +205,37 @@ def state(film):
         why = longform.stale_timeline(film) or (longform.stale_mix(film) if not REMIX["running"] else "the sound is being rebuilt")
     except Exception as e:
         why = f"the film can't be read right now ({str(e)[:100]})"
-    if why and not REMIX["running"] and "mix" in why:
+    if remix and why and not REMIX["running"] and "mix" in why:
         sound(film, "")                     # a stale mix: start its rebuild (sound() does, once per stale state)
     return {"mtime": mtime, "ready": not why, "why": why, "cut": cut_of(film)}
 
 
-def sound(film, base):
+def sound(film, base, src=None):
     """What the dashboard plays under the picture: out/mix.wav when it is this cut's sound, else out/narration.wav (the
     voice alone, which timeline makes with the cut) and the reason, which the page shows in a red bar. 2026-11-28: the
-    dashboard served a Nov 25 mix under a Nov 27 cut for weeks, and every sync complaint came from that."""
-    mix, narr = film / "out" / "mix.wav", film / "out" / "narration.wav"
+    dashboard served a Nov 25 mix under a Nov 27 cut for weeks, and every sync complaint came from that. src is the
+    snapshot the page shows (publish()); its files are what is checked and served, and a stale mix is rebuilt in the
+    live film, where the next snapshot picks it up."""
+    src = src or film
+    mix, narr = src / "out" / "mix.wav", src / "out" / "narration.wav"
     why = None
     if mix.exists():
         try:
             import longform
-            why = longform.stale_mix(film)
+            why = longform.stale_mix(src)
         except Exception as e:                       # can't tell: say so rather than play it as if it were current
             why = f"could not check out/mix.wav ({str(e)[:120]})"
         if not why:
-            return {"mix": base + frozen(film, "out/mix.wav"), "mix_stale": None}
-        if not why.startswith("could not check") and start_remix(film, why):
+            return {"mix": base + "out/mix.wav", "mix_stale": None}
+        live = longform.stale_mix(film) if src != film and not why.startswith("could not check") else why
+        if live and not live.startswith("could not check") and start_remix(film, live):
             why = "rebuilding this cut's sound now (" + why + ")"
         elif REMIX["why"]:
             why = REMIX["why"]
     if narr.exists():
-        return {"mix": base + frozen(film, "out/narration.wav"), "mix_stale": (why + ": playing the voice alone (out/narration.wav)") if why else None}
+        return {"mix": base + "out/narration.wav", "mix_stale": (why + ": playing the voice alone (out/narration.wav)") if why else None}
     return {"mix": None, "mix_stale": (why + ": nothing played") if why else None}
+
 
 def notes_path(film):
     return film / "notes.json"
@@ -187,13 +274,15 @@ MARK = """r => {
 }"""
 
 
-def take_still(film: Path, note_id: int, t: float, region=None):
-    """Save note <id>'s frame as review/notes/note-<id>.png, with its region circled. Runs in a background thread."""
+def take_still(film: Path, note_id: int, t: float, region=None, src=None):
+    """Save note <id>'s frame as review/notes/note-<id>.png, with its region circled, drawn from src (the snapshot the
+    owner was watching when he wrote it) so it shows what he saw, not the cut a thread has on disk since. Runs in a
+    background thread."""
     try:
         import render
         out = film / "review" / "notes" / f"note-{note_id}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
-        with render.Film(film) as f:
+        with render.Film(src if src and src.is_dir() else film) as f:
             f.seek(t)
             if region:
                 f.page.evaluate(MARK, region)
@@ -273,7 +362,6 @@ def poster(film: Path, rel: str):
 
 def make_handler(film: Path, key=None):
     root = film.parent            # films may reference siblings (e.g. ../sources/), so serve the parent tree
-    base = f"/w/{film.name}/"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -349,8 +437,12 @@ def make_handler(film: Path, key=None):
             if path == "/":
                 return self._file(HERE / "preview.html")
             if path == "/api/info":
-                return self._json(dict({"film": film.name, "url": base + "film.html", "cut": cut_of(film)}, **sound(film, base)))
+                return self._json(info(film))
             if path == "/api/state":
+                from urllib.parse import parse_qs, urlparse
+                held = (parse_qs(urlparse(self.path).query).get("snap") or [""])[0]
+                if snapshot_of(film, held):        # a page still shows it: keep it on disk
+                    SEEN[held] = time.time()
                 return self._json(state(film))
             if path == "/api/mtime":
                 files = [p for pat in WATCH for p in film.glob(pat) if p.name != "notes.json"] + [film / "out" / n for n in ("mix.wav", "mix.json", "narration.wav")]   # notes must not reload the film
@@ -442,7 +534,8 @@ def make_handler(film: Path, key=None):
                 data["notes"].append(note)
                 save_notes(film, data)
             if not take:
-                threading.Thread(target=take_still, args=(film, note["id"], note["t"], region), daemon=True).start()
+                src = snapshot_of(film, str(body.get("snap") or ""))
+                threading.Thread(target=take_still, args=(film, note["id"], note["t"], region, src), daemon=True).start()
             return self._json(note)
 
     return Handler

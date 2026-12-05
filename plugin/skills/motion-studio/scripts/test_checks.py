@@ -2871,7 +2871,7 @@ class SoundMatchesCut(unittest.TestCase):
             film, tl = self.film(d)
             longform.write_mix_stamp(film)
             self.assertIsNone(longform.stale_mix(film))
-            self.assertRegex(preview.sound(film, "/w/f/")["mix"], r"^/w/f/review/dash/mix-\d+-\d+\.wav$")   # a frozen copy
+            self.assertEqual(preview.sound(film, "/w/f/")["mix"], "/w/f/out/mix.wav")
             longform.require_fresh_mix(film, "check")                       # no refusal
             # a new cut: the script and the timeline's length change, the mix stays
             (film / "script.json").write_text(json.dumps({"title": "t2", "segments": []}))
@@ -2882,7 +2882,7 @@ class SoundMatchesCut(unittest.TestCase):
                 longform.require_fresh_mix(film, "final")
             self.assertIn("final refused", str(e.exception))
             snd = preview.sound(film, "/w/f/")
-            self.assertRegex(snd["mix"], r"^/w/f/review/dash/narration-")    # the voice alone, never the old mix
+            self.assertEqual(snd["mix"], "/w/f/out/narration.wav")    # the voice alone, never the old mix
             self.assertIn("playing the voice alone", snd["mix_stale"])
 
     def test_stale_mix_rebuilds_itself(self):
@@ -2918,43 +2918,79 @@ class SoundMatchesCut(unittest.TestCase):
                 if not preview.REMIX["running"]: break
                 time.sleep(0.1)
             self.assertIsNone(longform.stale_mix(film), preview.REMIX)       # the dashboard rebuilt it
-            self.assertRegex(preview.sound(film, "/w/f/")["mix"], r"^/w/f/review/dash/mix-")
+            self.assertEqual(preview.sound(film, "/w/f/")["mix"], "/w/f/out/mix.wav")
             self.assertEqual(json.loads((film / "out" / "mix.json").read_text())["args"], ["--no-whoosh", "--no-sfx"])
 
     def test_dashboard_keeps_its_cut_while_files_change(self):
         # 2026-12-05: the owner played a mix.wav while `mix` rewrote it (a black frame, "41.0 s, not 597.417 s") and
-        # couldn't review while a thread edited. Writes swap in by rename; the page hears a frozen link to what it loaded
+        # couldn't review while a thread edited ("I can't use the dashboard when you're working"). The page shows a
+        # snapshot folder beside the film; nothing written to the film reaches it, and note stills are drawn from it.
         import longform, preview, atomicfile
         with tempfile.TemporaryDirectory() as d:
-            film, tl = self.film(d)
+            (Path(d) / "f").mkdir()
+            film, tl = self.film(Path(d) / "f")
+            (film / "film.html").write_text("<p>cut one</p>")
+            (film / "stills").mkdir(); (film / "stills" / "a.png").write_bytes(b"first drawing")
+            (film / "review").mkdir(); (film / "review" / "big.txt").write_text("not served")
             longform.write_mix_stamp(film)
-            first = preview.sound(film, "/w/f/")["mix"][len("/w/f/"):]
-            before = (film / first).read_bytes()
-            self.assertTrue(preview.state(film)["ready"])
-            # a writer mid-way: the temp file grows beside the real one, which stays whole
+            preview.SEEN.clear()
+            inf = preview.info(film)
+            snap = Path(d) / inf["snap"]
+            self.assertEqual(snap.parent, film.parent)                 # a sibling: the page's ../ links resolve the same
+            self.assertEqual(inf["url"], f"/w/{snap.name}/film.html"); self.assertEqual(inf["mix"], f"/w/{snap.name}/out/mix.wav")
+            self.assertFalse((snap / "review").exists()); self.assertFalse((snap / "notes.json").exists())
+            before = (snap / "out" / "mix.wav").read_bytes()
+            self.assertEqual(preview.info(film)["snap"], snap.name)    # nothing changed: the same snapshot
+            # a thread edits: a still rewritten in place, the page edited, the mix swapped in by rename, the script changed
+            (film / "stills" / "a.png").write_bytes(b"second drawing")
+            (film / "film.html").write_text("<p>cut two</p>")
             with atomicfile.atomic(film / "out" / "mix.wav") as tmp:
-                Path(tmp).write_bytes(b"RIFF half")
-                self.assertEqual((film / first).read_bytes(), before)
-                self.assertIsNone(longform.stale_mix(film))
-            # after the swap the frozen copy is still the old sound, and a reload gets a new frozen copy
-            self.assertEqual((film / first).read_bytes(), before)
-            self.assertEqual((film / "out" / "mix.wav").read_bytes(), b"RIFF half")
-            # the script changes: the disk is mid-edit, so the page is told not to load it yet
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=3", "-ar", "48000", str(tmp)], check=True)
             (film / "script.json").write_text(json.dumps({"title": "t9", "segments": []}))
             st = preview.state(film)
             self.assertFalse(st["ready"]); self.assertIn("script.json has changed", st["why"])
-            # a note written on the cut he is watching records it, and is marked when the disk has moved on
+            self.assertEqual((snap / "stills" / "a.png").read_bytes(), b"first drawing")
+            self.assertEqual((snap / "film.html").read_text(), "<p>cut one</p>")
+            self.assertEqual((snap / "out" / "mix.wav").read_bytes(), before)
+            self.assertEqual(preview.info(film)["snap"], snap.name)    # mid-edit: a new page still gets the last whole cut
+            # a note written on the cut he is watching records it, is marked when the disk has moved on, and its still is
+            # drawn from his snapshot
             import http.client, threading as th
+            drawn = []
+            real, preview.take_still = preview.take_still, lambda *a: drawn.append(a)
             srv = preview.Server(("127.0.0.1", 0), preview.make_handler(film, None))
             th.Thread(target=srv.serve_forever, daemon=True).start()
             try:
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
-                c.request("POST", "/api/notes", json.dumps({"t": 1.0, "text": "cut here", "cut": {"sha": "old", "duration": 3.0}}),
-                          {"Content-Type": "application/json"})
+                c.request("POST", "/api/notes", json.dumps({"t": 1.0, "text": "cut here", "cut": {"sha": "old", "duration": 3.0},
+                                                            "snap": snap.name}), {"Content-Type": "application/json"})
                 note = json.loads(c.getresponse().read())
+                c.request("GET", f"/w/{snap.name}/film.html")
+                self.assertEqual(c.getresponse().read(), b"<p>cut one</p>")
             finally:
-                srv.shutdown()
+                srv.shutdown(); preview.take_still = real
             self.assertEqual(note["cut"], {"sha": "old", "duration": 3.0}); self.assertTrue(note["older_cut"])
+            for _ in range(50):
+                if drawn: break
+                time.sleep(0.05)
+            self.assertEqual(drawn[0][4], snap)
+            # the thread finishes (timeline and mix for the new script): the next load gets a new snapshot of it
+            tl.update(script_sha=longform.script_sha(film))
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl) + ";\n")
+            longform.write_mix_stamp(film)
+            self.assertTrue(preview.state(film)["ready"])
+            new = Path(d) / preview.info(film)["snap"]
+            self.assertNotEqual(new, snap)
+            self.assertEqual((new / "film.html").read_text(), "<p>cut two</p>")
+            self.assertEqual((new / "stills" / "a.png").read_bytes(), b"second drawing")
+            # old snapshots go once SNAP_KEEP newer ones exist, unless a page still shows one
+            preview.SEEN.clear(); preview.SEEN[snap.name] = time.time()     # his page polls the first one; nobody shows the rest
+            for i in range(preview.SNAP_KEEP + 1):
+                (film / "film.html").write_text(f"<p>cut {i + 3}</p>")
+                preview.SEEN.pop(preview.info(film)["snap"])
+            names = [p.name for p in preview.snap_dirs(film)]
+            self.assertIn(snap.name, names); self.assertNotIn(new.name, names)
+            self.assertEqual(len(names), preview.SNAP_KEEP + 1)
 
     def test_unstamped_mix_by_length(self):
         import longform
