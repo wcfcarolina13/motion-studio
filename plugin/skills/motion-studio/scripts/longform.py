@@ -519,11 +519,35 @@ def paid_voice_block(sc, v):
             "engine: set \"voice\" back to Kokoro (the default) or an open model on Colab.")
 
 
+def show_voice(sc):
+    """The draft voice of the film's show (script.json "show"), from ~/.motion-studio.json "draft_voices", or {}.
+    A channel's own Kokoro blend lives there, off the public repo (kokoro_blend.py). A film that names a show with no
+    entry stops, so its clips are never voiced in the stock voice by mistake."""
+    show = sc.get("show")
+    if not show:
+        return {}
+    cfg = Path.home() / ".motion-studio.json"
+    try:
+        voices = json.loads(cfg.read_text()).get("draft_voices") or {} if cfg.exists() else {}
+    except ValueError:
+        voices = {}
+    if show not in voices:
+        raise SystemExit(f"script.json names show {show!r}, but ~/.motion-studio.json has no \"draft_voices\": {{\"{show}\": "
+                         f"{{...}}}}: add the show's draft voice (kokoro_blend.py) or remove \"show\"")
+    return voices[show]
+
+
 def voice_for(sc, s):
-    v = dict(VOICE, **(sc.get("voice") or {}))
+    v = {**VOICE, **show_voice(sc), **(sc.get("voice") or {})}
     sp = s.get("speaker")
     if sp and sp != "narrator":
         v = dict(v, **((sc.get("voices") or {}).get(sp) or {}))
+    if v.get("engine") == "kokoro" and "+" in str(v.get("name")):
+        import kokoro_blend
+        try:
+            v = dict(v, name=kokoro_blend.normal(v["name"]))   # the same mix records the same, however it is written
+        except ValueError as e:
+            raise SystemExit(f"voice: {e}")
     return {k: v[k] for k in VOICE_KEYS}
 
 
@@ -586,6 +610,9 @@ def cmd_voiced(a):
             print(f"  {s['id']}: no clip yet, skipped")
             continue
         v = dict(voice_for(sc, s), **over)
+        if v.get("engine") == "kokoro" and "+" in str(v.get("name")):
+            import kokoro_blend
+            v["name"] = kokoro_blend.normal(v["name"])
         blk = paid_voice_block(sc, v)
         if blk:
             raise SystemExit(f"voiced stopped at {s['id']}: {blk}")
@@ -704,6 +731,11 @@ def cmd_lines(a):
     if paid:
         raise SystemExit("lines stopped: " + "\n  ".join(paid))
     print(f"VOICE: {v['engine']} {v['name']}, pack {v['pack']}, speed {v['speed']}; run `voiced` after voicing", file=sys.stderr)
+    if v["engine"] == "kokoro" and "+" in v["name"]:
+        import kokoro_blend
+        acc = kokoro_blend.accents(v["name"])
+        if len(acc) > 1:
+            print(f"VOICE: the blend mixes accents ({'/'.join(acc)}); Kokoro reads it with the first voice's rules", file=sys.stderr)
     if a.json:      # a drama: one voice per speaker, inner monologue read closer and quieter
         print(json.dumps([{"id": s["id"], "speaker": s.get("speaker", "narrator"), "mono": bool(s.get("mono")), "voice": voice_for(sc, s), "text": text,
                            **({"shown": s["narration"]} if text != s["narration"] else {})} for s, text in lines], indent=1, ensure_ascii=False))
