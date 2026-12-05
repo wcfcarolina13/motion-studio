@@ -5174,6 +5174,70 @@ def cmd_check(a):
         _check(a, film)
 
 
+# ── technique mix (2026-12-05, from a study of faceless-channel demonetization signals, re-checked against YouTube's
+# policy page): an episode carried by one technique, or with the same mix as the last one, reads as templated. The
+# thresholds are guesses, so these are warnings, never stops.
+TECH_MAX = 0.60          # one technique over this share of the runtime warns
+MIX_SAME = 0.15          # mixes closer than this (half the summed share differences) with the same lead technique warn
+
+
+def technique_of(s):
+    """A segment's technique: a panel is "still" (a camera move over a drawing), "flipbook" or "clip"; text scene types
+    are "text"; any other scene type is its own (map, set3d, cutaway, chart, ...)."""
+    d = s.get("data") or {}
+    if s.get("type") == "panel":
+        return "clip" if d.get("clip") else "flipbook" if d.get("frames") else "still"
+    return "text" if s.get("type") in TEXT_ONLY else str(s.get("type"))
+
+
+def technique_mix(segs):
+    """{technique: share of the runtime}, largest first."""
+    tot = {}
+    for s in segs:
+        tot[technique_of(s)] = tot.get(technique_of(s), 0) + max(0.0, s["t1"] - s["t0"])
+    whole = sum(tot.values()) or 1.0
+    return dict(sorted(((k, round(v / whole, 3)) for k, v in tot.items()), key=lambda x: -x[1]))
+
+
+def mix_distance(a, b):
+    return sum(abs(a.get(k, 0) - b.get(k, 0)) for k in set(a) | set(b)) / 2
+
+
+def technique_flags(film, segs, sc):
+    """(report line, flags): one technique over TECH_MAX of the runtime, and the same mix as the previous episode
+    (script.json "previous": the path to its film folder). Writes out/technique_mix.json for the next episode."""
+    mix = technique_mix(segs)
+    (film / "out").mkdir(exist_ok=True)
+    with atomic(film / "out" / "technique_mix.json") as tmp:
+        Path(tmp).write_text(json.dumps(mix, indent=1) + "\n")
+    line = "technique mix: " + ", ".join(f"{k} {v:.0%}" for k, v in mix.items())
+    flags = []
+    lead, share = next(iter(mix.items()), (None, 0))
+    if share > TECH_MAX:
+        flags.append(f"technique mix: {lead} carries {share:.0%} of the runtime (warning over {TECH_MAX:.0%}; a guess, not a "
+                     f"rule): give some beats another technique (a map, a cutaway, a chart, a clip)")
+    prev = sc.get("previous")
+    if prev:
+        pf = (film / prev).resolve()
+        old = None
+        try:
+            old = json.loads((pf / "out" / "technique_mix.json").read_text())
+        except (OSError, ValueError):
+            try:
+                old = technique_mix(load_timeline(pf)["segments"])
+            except Exception:
+                flags.append(f"technique mix: can't read the previous episode at {prev} (no out/technique_mix.json or timeline.js)")
+        if old:
+            dist = mix_distance(mix, old)
+            line += f"; {dist:.0%} apart from {pf.name}"
+            if dist < MIX_SAME and next(iter(old), None) == lead:
+                flags.append(f"technique mix: the same as {pf.name} ({dist:.0%} apart, both led by {lead}; warning under "
+                             f"{MIX_SAME:.0%}): change what carries this episode")
+    else:
+        line += " (no \"previous\" in script.json to compare with)"
+    return line, flags
+
+
 def write_gate(film, page_clean, flags):
     """review/check-gate.json: the version of the film this check ran on and whether its page ran clean, which
     render requires (film_stamp)."""
@@ -5262,6 +5326,8 @@ def _check(a, film):
     if a.intro_max > 0:
         r, fl = intro_flags(film, tl, load_script(film), a.intro_max, a.mute)
         report += r; flags += fl
+    tline, tflags = technique_flags(film, segs, load_script(film))
+    report.append(tline); flags += tflags
     # 1. picture variety: how much of the film is words on a background. A text scene type counts unless what it draws
     # covers --picture-min of the frame (a kit pattern that turns it into motion graphics); measured from the page
     pic = picture_share(film, segs) if a.picture_min > 0 else {}

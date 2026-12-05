@@ -36,6 +36,28 @@ SUBSTANCE = {"new": "The first episode about a hauler who lost money on federal 
              "stance_by": "owner", "crowd_attributed": True}
 
 
+class TechniqueMix(unittest.TestCase):
+    """One technique carrying most of an episode, or the same mix as the last one, warns (2026-12-05; thresholds are guesses)."""
+    def test_mix_and_previous(self):
+        import longform
+        seg = lambda i, typ, t0, t1, **d: {"id": i, "type": typ, "t0": t0, "t1": t1, "data": d}
+        segs = [seg("a", "panel", 0, 70, image="x.png"), seg("b", "panel", 70, 80, frames=["x.png"]), seg("c", "map", 80, 90),
+                seg("d", "statement", 90, 100, text="t")]
+        self.assertEqual(longform.technique_mix(segs), {"still": 0.7, "flipbook": 0.1, "map": 0.1, "text": 0.1})
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); film, prev = root / "ep2", root / "ep1"
+            film.mkdir(); (prev / "out").mkdir(parents=True)
+            line, fl = longform.technique_flags(film, segs, {})
+            self.assertIn("still 70%", line); self.assertIn("no \"previous\"", line)
+            self.assertEqual(len(fl), 1); self.assertIn("still carries 70%", fl[0])
+            self.assertEqual(json.loads((film / "out" / "technique_mix.json").read_text())["still"], 0.7)
+            (prev / "out" / "technique_mix.json").write_text(json.dumps({"still": 0.65, "map": 0.2, "text": 0.15}))
+            line, fl = longform.technique_flags(film, segs, {"previous": "../ep1"})
+            self.assertTrue(any("the same as ep1" in x for x in fl), fl)
+            (prev / "out" / "technique_mix.json").write_text(json.dumps({"map": 0.6, "still": 0.4}))
+            line, fl = longform.technique_flags(film, segs, {"previous": "../ep1"})
+            self.assertFalse(any("the same as" in x for x in fl)); self.assertIn("apart from ep1", line)
+
 class Substance(unittest.TestCase):
     """lines refuses to hand over narration until the episode says what it adds and where it stands (policy 1311392)."""
     def test_lines_needs_substance(self):
@@ -3753,6 +3775,7 @@ class ReviewDashboard(unittest.TestCase):
                 for vp in ({"width": 1280, "height": 800}, {"width": 390, "height": 844}):
                     pg = b.new_page(viewport=vp, has_touch=vp["width"] < 800)
                     pg.goto(url); pg.wait_for_selector(".note")
+                    pg.wait_for_function("DUR > 1.5")      # the film page has loaded: until then the bars span a 1 s stand-in
                     box = pg.locator("#timeline").bounding_box()
                     x = box["x"] + box["width"] * 3.2 / 4.0
                     pg.mouse.click(x + 4, box["y"] + 80)                    # beside the marker, in its row
