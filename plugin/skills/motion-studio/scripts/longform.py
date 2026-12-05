@@ -141,9 +141,13 @@ def mix_sources(film, tl=None):
             "narration_sha": _sha_file(narr) if narr.exists() else None}
 
 
-def write_mix_stamp(film, tl=None):
+def write_mix_stamp(film, tl=None, args=None):
+    """out/mix.json: what the mix was made from and, from `mix` itself, the options it ran with ("args"), so a stale mix
+    can be rebuilt the same way (remix_if_stale)."""
     mix = film / "out" / "mix.wav"
     st = dict(mix_sources(film, tl), length=round(duration(mix), 3), made=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    if args is not None:
+        st["args"] = args
     (film / "out" / "mix.json").write_text(json.dumps(st, indent=1) + "\n")
 
 
@@ -172,6 +176,54 @@ def stale_mix(film, tl=None):
     if abs(n - float(was.get("length", n))) > MIX_TOL:
         return f"out/mix.wav is {n:.1f} s, not the {was.get('length')} s that mix wrote"
     return None
+
+
+def mix_args(a):
+    """The `mix` options a run used, as command-line words, for out/mix.json."""
+    out = []
+    if getattr(a, "plan", False): out.append("--plan")
+    if getattr(a, "music", None): out += ["--music", str(a.music)]
+    if getattr(a, "whoosh", None) is not None: out += (["--no-whoosh"] if a.whoosh == "" else ["--whoosh", str(a.whoosh)])
+    if getattr(a, "bed_db", None) is not None: out += ["--bed-db", repr(a.bed_db)]
+    if getattr(a, "bed_gap", None) is not None: out += ["--bed-gap", repr(a.bed_gap)]
+    if getattr(a, "bed_profile", "auto") not in (None, "auto"): out += ["--bed-profile", a.bed_profile]
+    if getattr(a, "bed_dip", 0): out += ["--bed-dip", repr(a.bed_dip)]
+    if getattr(a, "bed_exempt", None): out += ["--bed-exempt", a.bed_exempt]
+    if getattr(a, "sfx", True) is False: out.append("--no-sfx")
+    if getattr(a, "sfx_drawn", False): out.append("--sfx-drawn")
+    if getattr(a, "sfx_db", -12) != -12: out += ["--sfx-db", repr(a.sfx_db)]
+    if getattr(a, "remix", False): out.append("--remix")
+    return out
+
+
+def remix_blocker(film, why):
+    """(the recorded mix options, None) when a stale mix can be rebuilt by itself, else (None, what to run by hand)."""
+    stamp = film / "out" / "mix.json"
+    args = json.loads(stamp.read_text()).get("args") if stamp.exists() else None
+    if load_script(film).get("short_of") and "--remix" not in (args or []):
+        return None, f"{why}; this Short's sound is cut by `timeline` from its long-form mix: run mix there, then timeline here"
+    if args is None:
+        return None, (f"{why}; its options weren't recorded (a mix made before 2026-12-05): run `longform.py mix {film}` once "
+                      "with its options, and from then on it is rebuilt by itself")
+    return args, None
+
+
+def remix_if_stale(film, log=print, tl=None):
+    """Rebuild out/mix.wav with the options its last `mix` used when it is no longer this cut's sound. Returns
+    (state, why): "fresh", "rebuilt", "failed" (why holds the error) or "manual" (a mix older than the recorded options,
+    or a Short, whose sound `timeline` cuts: why says what to run). 2026-12-04: the owner hit "Sound is not this cut's"
+    on the dashboard after a timeline edit with no `mix`, although memory said to rerun it every time."""
+    why = stale_mix(film, tl)
+    if not why:
+        return "fresh", None
+    args, block = remix_blocker(film, why)
+    if block:
+        return "manual", block
+    log(f"mix: {why}; rebuilding it with its last options ({' '.join(args) or 'defaults'})")
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "mix", str(film), *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        return "failed", (r.stderr or r.stdout).strip()[-400:]
+    return "rebuilt", None
 
 
 def require_fresh_mix(film, what, tl=None):
@@ -1329,6 +1381,14 @@ def cmd_timeline(a):
     print("\n".join(lines))
     for p in problems:
         print("PROBLEM:", p)
+    # a new timeline makes the old mix another cut's sound: rebuild it now, with the options it was made with, so the
+    # dashboard, check and render never meet a stale mix (owner hit it on the federal film, 2026-12-04). --no-mix skips
+    if getattr(a, "mix", True) and (film / "out" / "mix.wav").exists():
+        state, why = remix_if_stale(film)
+        if state == "rebuilt":
+            print("mix: rebuilt for this cut -> out/mix.wav")
+        elif state in ("failed", "manual"):
+            print(f"PROBLEM: the mix is now another cut's sound and {'rebuilding it failed: ' if state == 'failed' else ''}{why}")
 
 
 # ── Shorts: a 9:16 film re-laid-out from a run of a long-form film's segments ──
@@ -2913,7 +2973,7 @@ def cmd_mix(a):
     ln = (f"loudnorm=I=-14:TP=-2.5:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:"
           f"measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true")
     run(["ffmpeg", "-v", "error", "-y", "-i", str(pre), "-af", ln, "-ar", "48000", str(film / "out" / "mix.wav")])
-    write_mix_stamp(film, tl)
+    write_mix_stamp(film, tl, mix_args(a))
     (film / "out" / "sounds_used.json").write_text(json.dumps(sounds, indent=1) + "\n")
     print("mix ->", film / "out" / "mix.wav", "(sounds used -> out/sounds_used.json; run `credits` for the description)")
 
@@ -5433,6 +5493,7 @@ def main():
     p = sp.add_parser("timeline"); p.add_argument("film"); p.add_argument("--pad", type=float, default=0.45)
     p.add_argument("--lead", type=float, default=0.3); p.add_argument("--tail", type=float, default=1.5)
     p.add_argument("--transition-hold", type=float, default=TRANSITION_HOLD, help="extra seconds before a transition segment starts (0: none)")
+    p.add_argument("--no-mix", dest="mix", action="store_false", help="don't rebuild a mix this timeline made stale")
     p.set_defaults(fn=cmd_timeline)
     p = sp.add_parser("finish", help="before/after stills of the film's finish (script.json \"finish\")"); p.add_argument("film")
     p.add_argument("--at", type=float, nargs="+", help="times in seconds (default: a quarter, half and three quarters in)")

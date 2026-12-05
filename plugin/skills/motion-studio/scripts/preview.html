@@ -162,7 +162,9 @@ async function init() {
 async function loadFilm(keepT) {
   try { info = await (await fetch("/api/info")).json(); } catch (e) {}
   const bar = $("stalemix");
-  bar.textContent = info.mix_stale ? "Sound is not this cut's: " + info.mix_stale + ". Run longform.py mix." : "";
+  // the server rebuilds a stale mix by itself and says so; the page reloads when the new mix lands (its mtime changes)
+  bar.textContent = !info.mix_stale ? "" : /^rebuilding/.test(info.mix_stale) ? "Sound: " + info.mix_stale + ". It switches over when it's ready."
+    : "Sound is not this cut's: " + info.mix_stale + ".";
   bar.style.display = info.mix_stale ? "block" : "none";
   const f = $("film");
   f.onload = () => {

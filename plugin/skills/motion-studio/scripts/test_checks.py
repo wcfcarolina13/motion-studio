@@ -2855,6 +2855,42 @@ class SoundMatchesCut(unittest.TestCase):
             self.assertEqual(snd["mix"], "/w/f/out/narration.wav")           # the voice alone, never the old mix
             self.assertIn("playing the voice alone", snd["mix_stale"])
 
+    def test_stale_mix_rebuilds_itself(self):
+        # 2026-12-04: the owner met "Sound is not this cut's" after a timeline edit with no `mix`; a mix made by `mix`
+        # records its options, and timeline and the dashboard rebuild it with them
+        import argparse, longform, preview
+        with tempfile.TemporaryDirectory() as d:
+            film, tl = self.film(d)
+            longform.write_mix_stamp(film)                                   # an older stamp: no options recorded
+            (film / "script.json").write_text(json.dumps({"title": "t2", "segments": []}))
+            tl.update(duration=4.0, script_sha=longform.script_sha(film))
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl) + ";\n")
+            state, why = longform.remix_if_stale(film, log=lambda *_: None)
+            self.assertEqual(state, "manual"); self.assertIn("options weren't recorded", why)
+            preview.REMIX.update(running=False, why=None, **{"for": None})
+            snd = preview.sound(film, "/w/f/")
+            self.assertIn("options weren't recorded", snd["mix_stale"]); self.assertFalse(preview.REMIX["running"])
+            # a mix made by `mix` (its options recorded): rebuilt for the new cut, with those options
+            with contextlib.redirect_stdout(io.StringIO()):
+                longform.cmd_mix(argparse.Namespace(film=str(film), plan=False, music=None, whoosh="", bed_db=None, bed_gap=None,
+                                                    bed_profile="auto", bed_dip=0, bed_exempt=None, sfx=False, sfx_drawn=False,
+                                                    sfx_db=-12, remix=False))
+            self.assertEqual(json.loads((film / "out" / "mix.json").read_text())["args"], ["--no-whoosh", "--no-sfx"])
+            self.assertIsNone(longform.stale_mix(film))
+            (film / "script.json").write_text(json.dumps({"title": "t3", "segments": []}))
+            tl.update(script_sha=longform.script_sha(film))
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl) + ";\n")
+            self.assertIn("another version", longform.stale_mix(film))
+            preview.REMIX.update(running=False, why=None, **{"for": None})
+            snd = preview.sound(film, "/w/f/")
+            self.assertIn("rebuilding this cut's sound", snd["mix_stale"])
+            for _ in range(600):
+                if not preview.REMIX["running"]: break
+                time.sleep(0.1)
+            self.assertIsNone(longform.stale_mix(film), preview.REMIX)       # the dashboard rebuilt it
+            self.assertEqual(preview.sound(film, "/w/f/")["mix"], "/w/f/out/mix.wav")
+            self.assertEqual(json.loads((film / "out" / "mix.json").read_text())["args"], ["--no-whoosh", "--no-sfx"])
+
     def test_unstamped_mix_by_length(self):
         import longform
         with tempfile.TemporaryDirectory() as d:

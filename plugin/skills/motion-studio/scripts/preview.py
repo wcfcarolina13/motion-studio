@@ -40,6 +40,37 @@ LOCK = threading.Lock()       # notes.json is written by request threads and sti
 
 
 
+REMIX = {"running": False, "why": None, "for": None}      # the dashboard's own rebuild of a stale mix (one at a time)
+
+
+def _remix(film, why):
+    try:
+        import longform
+        state, err = longform.remix_if_stale(film, log=lambda *_: None)
+        REMIX["why"] = None if state in ("fresh", "rebuilt") else err
+    except BaseException as e:
+        REMIX["why"] = f"rebuilding the mix failed ({str(e)[:200]})"
+    finally:
+        REMIX["running"] = False
+
+
+def start_remix(film, why):
+    """Rebuild a stale mix in the background with its last options (longform.remix_if_stale), once per stale state: the
+    owner should never have to run `mix` by hand to hear this cut (2026-12-04). True while it runs."""
+    if REMIX["running"]:
+        return True
+    if REMIX["for"] == why:                 # this stale state was tried already and failed or needs a hand: don't loop
+        return False
+    import longform
+    _, block = longform.remix_blocker(film, why)
+    if block:                               # no recorded options (an older mix) or a Short: say what to run instead
+        REMIX.update(why=block, **{"for": why})
+        return False
+    REMIX.update(running=True, why=None, **{"for": why})
+    threading.Thread(target=_remix, args=(film, why), daemon=True).start()
+    return True
+
+
 def sound(film, base):
     """What the dashboard plays under the picture: out/mix.wav when it is this cut's sound, else out/narration.wav (the
     voice alone, which timeline makes with the cut) and the reason, which the page shows in a red bar. 2026-11-28: the
@@ -54,6 +85,10 @@ def sound(film, base):
             why = f"could not check out/mix.wav ({str(e)[:120]})"
         if not why:
             return {"mix": base + "out/mix.wav", "mix_stale": None}
+        if not why.startswith("could not check") and start_remix(film, why):
+            why = "rebuilding this cut's sound now (" + why + ")"
+        elif REMIX["why"]:
+            why = REMIX["why"]
     if narr.exists():
         return {"mix": base + "out/narration.wav", "mix_stale": (why + ": playing the voice alone (out/narration.wav)") if why else None}
     return {"mix": None, "mix_stale": (why + ": nothing played") if why else None}
