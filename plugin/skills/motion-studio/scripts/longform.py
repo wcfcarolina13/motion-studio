@@ -1444,6 +1444,7 @@ def cmd_timeline(a):
         print("WARN", w)
     # adjacent panels on one still play as one camera move; a camera object on the later one restarts it, a cut back to
     # the same picture (owner's note, 2026-11-27)
+    assign_boards(film, segs)
     for q_id, p_id in restarts_same_still(segs):
         print("WARN", f"{q_id}: same still as {p_id}'s last picture with its own camera: it cuts back to the same picture. "
                       f"Drop its camera to carry {p_id}'s move on, or use another still")
@@ -3353,10 +3354,75 @@ def screen_spans(seg, cues):
     return out
 
 
+BOARD_CELL, BOARD_MOVED = 16, 0.3
+
+
+def _board_sig(path, cache):
+    if path not in cache:
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                cache[path] = list(im.convert("L").resize((64, 36)).tobytes())
+        except Exception:
+            cache[path] = None
+    return cache[path]
+
+
+def same_board(film, a, b, cache=None):
+    """Two stills are states of one board when they are the same file, or when under 30% of a 64x36 grey thumbnail
+    moved by more than 16 levels: an altered copy (an edit that changed one patch, lettering added, a prop moved) keeps
+    the rest of the picture (federal v3, 2026-12-05: state cuts onto a copy opened at the board's default framing)."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    cache = {} if cache is None else cache
+    x, y = _board_sig(Path(film) / a, cache), _board_sig(Path(film) / b, cache)
+    if not x or not y:
+        return False
+    return sum(abs(p - q) > BOARD_CELL for p, q in zip(x, y)) / len(x) < BOARD_MOVED
+
+
+def assign_boards(film, segs):
+    """Writes data["ends_board"] = [first board, last board] and data["one_board"] on every still panel, for film.html's
+    camera runs and carried lettering. A board is named by the first still of its chain; a flipbook's frame, or the next
+    panel's first still, that is a state of the still before it (same_board) keeps that name. "board": "<name>" on a
+    panel names it outright (two panels with the same name are one board; the inference is skipped), "board": false
+    starts a new board."""
+    cache, prev = {}, None
+    for sg in segs:
+        d = sg.get("data") or {}
+        if sg.get("type") != "panel" or d.get("clip"):
+            prev = None; continue
+        if d.get("frames"):
+            flips = d.get("flips") or [[sg.get("t0", 0), 0]]
+            ims = [(lambda f: f.get("image") if isinstance(f, dict) else f)(d["frames"][k]) if k < len(d["frames"]) else None
+                   for _, k in flips]
+        else:
+            ims = [d.get("image")]
+        if isinstance(d.get("board"), str):
+            labels = [d["board"]] * len(ims)
+        else:
+            labels = []
+            for i, im in enumerate(ims):
+                if i and same_board(film, ims[i - 1], im, cache):
+                    labels.append(labels[-1])
+                elif not i and prev and d.get("board") is not False and not isinstance(prev[0], str) \
+                        and same_board(film, prev[1], im, cache):
+                    labels.append(prev[2])
+                else:
+                    labels.append(im)
+        d["ends_board"] = [labels[0], labels[-1]]
+        d["one_board"] = len(set(labels)) == 1
+        prev = (d.get("board") if isinstance(d.get("board"), str) else None, ims[-1], labels[-1])
+
+
 def panel_ends(seg):
     """(first, last) still a panel shows: its image, or a flipbook's first and last flipped frames (film.html joins a
-    run of panels on these)."""
+    run of panels on these). After assign_boards, the boards those stills belong to."""
     d = seg.get("data") or {}
+    if d.get("ends_board"):
+        return tuple(d["ends_board"])
     if not d.get("frames"):
         return d.get("image"), d.get("image")
     flips = d.get("flips") or [[seg.get("t0", 0), 0]]
