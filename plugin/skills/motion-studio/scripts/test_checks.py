@@ -3450,6 +3450,63 @@ class FlipbookRun(unittest.TestCase):
         q["data"]["image"] = "x.png"
         self.assertEqual(longform.restarts_same_still([p, q]), [])
 
+class BoardStates(unittest.TestCase):
+    """Federal v3, 2026-12-05: a state cut onto an altered copy of the same still (another PNG) opened at the board's
+    default framing and retyped its lettering. Altered copies are one board: the camera and the lettering carry on."""
+    @staticmethod
+    def stills(film):
+        from PIL import Image, ImageDraw
+        (film / "panels").mkdir()
+        im = Image.new("RGB", (1920, 1080), (60, 70, 60))
+        dr = ImageDraw.Draw(im)
+        for k in range(0, 1920, 120):
+            dr.rectangle([k, 600, k + 60, 1080], fill=(140 + k % 90, 120, 90))
+        im.save(film / "panels" / "board.png")
+        ImageDraw.Draw(im).rectangle([1300, 650, 1700, 950], fill=(230, 230, 210))          # one patch changed
+        im.save(film / "panels" / "board_b.png")
+        Image.new("RGB", (1920, 1080), (200, 90, 40)).save(film / "panels" / "yard.png")
+
+    def test_assign(self):
+        import longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); self.stills(film)
+            P = lambda i, im, **k: {"id": i, "type": "panel", "t0": 0, "t1": 1, "data": dict({"image": f"panels/{im}.png"}, **k)}
+            segs = [P("a", "board"), P("b", "board_b"), P("c", "yard"), P("e", "board"), P("f", "board_b", board=False)]
+            longform.assign_boards(film, segs)
+            ends = [tuple(s_["data"]["ends_board"]) for s_ in segs]
+            self.assertEqual(ends[1], ends[0])                            # an altered copy is the same board
+            self.assertNotEqual(ends[2], ends[1])                         # another picture is not
+            self.assertNotEqual(ends[4], ends[3])                         # "board": false starts a new one
+            fb = {"id": "g", "type": "panel", "t0": 0, "t1": 2, "data": {"frames": ["panels/board.png", "panels/board_b.png"], "flips": [[0, 0], [1, 1]]}}
+            longform.assign_boards(film, [fb])
+            self.assertTrue(fb["data"]["one_board"])                       # a flipbook of states is one board
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_camera_and_lettering_carry(self):
+        import json, longform, render
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); self.stills(film)
+            q = [[0.378, 0.1], [0.618, 0.1], [0.618, 0.37], [0.378, 0.37]]
+            scr = {"quad": q, "bg": False, "lines": [{"text": "our model"}]}
+            segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 4, "data": {"image": "panels/board.png", "camera": "slow-push", "screen": scr}},
+                    {"id": "b", "type": "panel", "t0": 4, "t1": 8, "data": {"image": "panels/board_b.png", "screen": scr}}]
+            longform.assign_boards(film, segs)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": segs, "panel_ease": "linear"}) + ";\n")
+            at = "([id, t]) => { const q = window.STUDIO.panelCam[id].at(t); return [q.z, q.cx, q.cy]; }"
+            js = """() => [...document.querySelectorAll('[data-screen="b"] text')].filter(e => !e.hasAttribute('data-aux') && /model/.test(e.textContent))
+                      .map(e => getComputedStyle(e).display === 'none' ? 0 : +(e.getAttribute('opacity') || 1))"""
+            with render.Film(film) as f:
+                f.seek(4.02)
+                a_end, b_start, b_end, kept = f.page.evaluate(at, ["a", 3.99]), f.page.evaluate(at, ["b", 4.0]), f.page.evaluate(at, ["b", 8.0]), f.page.evaluate(js)
+                self.assertFalse(f.errors)
+        for x, y in zip(a_end, b_start):
+            self.assertAlmostEqual(x, y, delta=0.01 * max(1, abs(x)))
+        self.assertAlmostEqual(b_end[0], 1.14, places=3)
+        self.assertEqual(kept, [1])
+
 class CarriedLettering(unittest.TestCase):
     """Federal v3, 2026-12-05: lettering on a still carried into the next paragraph typed itself in again at the cut."""
     def shown(self, quad_b):

@@ -1599,6 +1599,7 @@ function homography(q) {
 // the first and last still a panel shows: its image, or a flipbook's first and last flipped frames
 function panelEnds(d) {
   if (!d) return [null, null];
+  if (Array.isArray(d.ends_board)) return d.ends_board;      // timeline's boards: altered copies of one still share one
   if (!(d.frames && d.frames.length)) return [d.image || null, d.image || null];
   const fl = d.flips && d.flips.length ? d.flips : [[0, 0]], im = k => { const f = d.frames[k]; return f && typeof f === "object" ? f.image : f || null; };
   return [im(fl[0][1]), im(fl[fl.length - 1][1])];
@@ -2209,6 +2210,7 @@ B.panel = (s, g) => {
   // adjacent panels on the same still are one shot: one camera move across the run, from the first panel's camera, so
   // the cut between them is invisible instead of a jump back to the same picture (owner's note, 2026-11-27). A panel
   // with its own camera object starts a new move (timeline warns about it); a camera name on a later panel is ignored
+  // "Same still" means the same board: timeline names altered copies of one still as one (assign_boards).
   // A flipbook joins a run by its ends: its first shown frame to the panel before, its last to the panel after
   // (federal v3, 2026-12-05: a continue-join panel on a flipbook's last still started from its own default framing, a
   // visible jump). A run passes through a flipbook only at its ends; a frame's own camera carries on across the join
@@ -2218,10 +2220,10 @@ B.panel = (s, g) => {
     const fl = x => x.flips && x.flips.length ? x.flips : [[0, 0]];
     const head = x => x.frames && x.frames.length ? fr(x, fl(x)[0][1]) || {} : { image: x.image };
     const tail = x => x.frames && x.frames.length ? fr(x, fl(x)[fl(x).length - 1][1]) || {} : { image: x.image };
-    const multi = x => !!(x.frames && x.frames.length > 1 && new Set(fl(x).map(([, k]) => (fr(x, k) || {}).image)).size > 1);
+    const multi = x => x.one_board != null ? !x.one_board : !!(x.frames && x.frames.length > 1 && new Set(fl(x).map(([, k]) => (fr(x, k) || {}).image)).size > 1);
     // j's last picture runs on into j + 1's first: same still, and j + 1 starts no move of its own
     const joins = j => { const x = P(j), y = P(j + 1); if (!x || !y) return false;
-      const t = tail(x), h = head(y); return !!(t.image && t.image === h.image && typeof y.camera !== "object" && !h.camera); };
+      const e = panelEnds(x)[1], h = head(y); return !!(e && e === panelEnds(y)[0] && typeof y.camera !== "object" && !h.camera); };
     let a = i, b = i;
     while (a > 0 && joins(a - 1) && !(a !== i && multi(SEGS[a].data))) a--;
     while (joins(b) && !(b !== i && multi(SEGS[b].data))) b++;
