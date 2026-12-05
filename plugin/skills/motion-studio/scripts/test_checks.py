@@ -1433,6 +1433,19 @@ class CodexEdit(unittest.TestCase):
         self.assertIn('loose: say who is in the picture', probs[0]); self.assertIn('odd: the words name "Andrew"', probs[1])
         self.assertEqual(codex_stills.cast_problems(cfg["shots"][:3], {"shots": cfg["shots"]}), [])   # no cast, no rule
 
+    def test_props_named_in_the_plural(self):
+        # federal, 2026-12-05: "two commercial mowers" missed the "commercial mower" prop and came back red, not cobalt
+        import codex_stills
+        cfg = {"props": {"commercial mower": "a cobalt-blue zero-turn mower", "box": "a brown carton",
+                         "battery": "a black cell", "truck": "a white pickup"},
+               "shots": [{"id": "a", "prompt": "Two commercial mowers, three boxes and spare batteries on the lot."}]}
+        s = codex_stills.cast_sentence(cfg, cfg["shots"][0])
+        for d in ("cobalt-blue", "brown carton", "black cell"):
+            self.assertIn(d, s)
+        self.assertNotIn("white pickup", s)                                   # "truckload" doesn't name the truck either
+        self.assertFalse(codex_stills.named("truck", "a truckload of mulch"))
+        self.assertTrue(codex_stills.named("truck", "Trucks idle."))
+
     def test_unnamed_extras(self):
         # federal, 2026-12-05: shots meant to show a laborer, a crew or an official's hands came back empty, since
         # "char_in_frame": [] told the model nobody was there (g024, g026, g028)
