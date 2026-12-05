@@ -122,6 +122,14 @@ def stale_timeline(film, tl=None):
 MIX_TOL = 0.5      # s a mix may differ from its stamped length (encoder padding)
 
 
+from atomicfile import atomic  # noqa: E402  (served files are replaced in one rename)
+
+
+def write_atomic(path, text):
+    with atomic(path) as tmp:
+        Path(tmp).write_text(text)
+
+
 def _sha_file(path, _cache={}):
     st = path.stat()
     key = (str(path), st.st_mtime_ns, st.st_size)
@@ -148,7 +156,7 @@ def write_mix_stamp(film, tl=None, args=None):
     st = dict(mix_sources(film, tl), length=round(duration(mix), 3), made=time.strftime("%Y-%m-%dT%H:%M:%S"))
     if args is not None:
         st["args"] = args
-    (film / "out" / "mix.json").write_text(json.dumps(st, indent=1) + "\n")
+    write_atomic(film / "out" / "mix.json", json.dumps(st, indent=1) + "\n")
 
 
 def stale_mix(film, tl=None):
@@ -427,9 +435,9 @@ def cmd_init(a):
     film = Path(a.film).resolve()
     for d in ("narration", "out", "review", "sources"):
         (film / d).mkdir(parents=True, exist_ok=True)
-    shutil.copy(TEMPLATE, film / "film.html")
-    for f in ENGINE_FILES:
-        shutil.copy(HERE / f, film / f)
+    for src, dst in [(TEMPLATE, film / "film.html")] + [(HERE / f, film / f) for f in ENGINE_FILES]:
+        with atomic(dst) as tmp:               # the dashboard may be serving the old copy
+            shutil.copy(src, tmp)
     # defaults a film made from today on gets, where an older film keeps the old behaviour so its re-renders don't change.
     # script.json overrides each ("anticipate": false)
     eng = film / "engine.json"
@@ -1022,8 +1030,9 @@ def cmd_upscale(a):
                 run([binary, "-i", str(src), "-o", str(big), "-n", a.model, "-s", "4"], capture_output=True)
             else:
                 big = src                                   # already large enough: only fit it
-            run(["ffmpeg", "-v", "error", "-y", "-i", str(big), "-vf",
-                 f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H}", str(dest)])
+            with atomic(dest) as tmp:
+                run(["ffmpeg", "-v", "error", "-y", "-i", str(big), "-vf",
+                     f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H}", str(tmp)])
         done += 1
         print(f"  {img}: {w}x{h} -> {dest.relative_to(film)} ({W}x{H})")
     print(f"{done} upscaled, {skipped} already current, {len(imgs)} panels")
@@ -1352,7 +1361,7 @@ def cmd_timeline(a):
     if short:
         problems += short_audio(film, short, segs, a.lead)
     tl["script_sha"] = script_sha(film)      # check and pace refuse a timeline.js that no longer matches script.json
-    (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps(tl, indent=1, ensure_ascii=False) + ";\n")
+    write_atomic(film / "timeline.js", "window.TIMELINE = " + json.dumps(tl, indent=1, ensure_ascii=False) + ";\n")
     # narration bed: every clip placed at its segment start
     sr = 48000
     inputs, filt = [], []
@@ -1365,8 +1374,9 @@ def cmd_timeline(a):
     if not clips:       # nothing spoken yet (a silent cut or a panel test): a silent bed of the right length
         inputs, graph = ["-f", "lavfi", "-i", f"anullsrc=r={sr}:cl=mono"], "[0:a]anull[out]"
     script.write_text(graph)
-    run(["ffmpeg", "-v", "error", "-y", *inputs, *filter_file(script), "-map", "[out]",
-         "-t", str(total), "-ar", str(sr), "-ac", "1", str(film / "out" / "narration.wav")])
+    with atomic(film / "out" / "narration.wav") as tmp:
+        run(["ffmpeg", "-v", "error", "-y", *inputs, *filter_file(script), "-map", "[out]",
+             "-t", str(total), "-ar", str(sr), "-ac", "1", str(tmp)])
     # YouTube chapters: first must be 0:00, each at least 10 s
     lines = []
     for k, ch in enumerate(chapters):
@@ -1482,7 +1492,8 @@ def short_audio(film, short, segs, lead):
     span = p1 - start
     af = (f"atrim=start={start:.3f}:duration={span:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.08,"
           f"afade=t=out:st={max(0.0, span - 0.4):.3f}:d=0.4,adelay={int(delay * 1000)}:all=1,apad=pad_dur={SHORT_TAIL}")
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(mix), "-af", af, "-ar", "48000", str(film / "out" / "mix.wav")])
+    with atomic(film / "out" / "mix.wav") as tmp:
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(mix), "-af", af, "-ar", "48000", str(tmp)])
     write_mix_stamp(film)
     used = parent / "out" / "sounds_used.json"
     if used.exists():
@@ -2972,7 +2983,8 @@ def cmd_mix(a):
     j = audio.loudnorm_stats(meas)
     ln = (f"loudnorm=I=-14:TP=-2.5:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:"
           f"measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true")
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(pre), "-af", ln, "-ar", "48000", str(film / "out" / "mix.wav")])
+    with atomic(film / "out" / "mix.wav") as tmp:
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(pre), "-af", ln, "-ar", "48000", str(tmp)])
     write_mix_stamp(film, tl, mix_args(a))
     (film / "out" / "sounds_used.json").write_text(json.dumps(sounds, indent=1) + "\n")
     print("mix ->", film / "out" / "mix.wav", "(sounds used -> out/sounds_used.json; run `credits` for the description)")

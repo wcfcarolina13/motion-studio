@@ -99,6 +99,7 @@
 <body>
 <header>
   <span class="name" id="name">motion-studio</span>
+  <div id="newcut" role="status" style="display:none;position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:50;gap:12px;align-items:center;padding:8px 14px;background:#1f3b57;color:#fff;border-radius:6px;font:600 14px/1.35 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4)"><span id="newcutText"></span><button id="newcutLoad" title="load the new cut at this moment (R)" style="font:inherit;padding:4px 10px">Load new cut</button></div>
   <div id="stalemix" role="alert" style="display:none;position:fixed;top:0;left:0;right:0;z-index:50;padding:10px 16px;background:#b3261e;color:#fff;font:600 15px/1.35 system-ui,sans-serif"></div>
   <button id="barBack" title="previous bar ([)">⏮</button>
   <button id="play" title="play / pause (space)">▶</button>
@@ -162,8 +163,8 @@ async function init() {
 async function loadFilm(keepT) {
   try { info = await (await fetch("/api/info")).json(); } catch (e) {}
   const bar = $("stalemix");
-  // the server rebuilds a stale mix by itself and says so; the page reloads when the new mix lands (its mtime changes)
-  bar.textContent = !info.mix_stale ? "" : /^rebuilding/.test(info.mix_stale) ? "Sound: " + info.mix_stale + ". It switches over when it's ready."
+  // the server rebuilds a stale mix by itself and says so; when it lands, the new-cut bar offers it
+  bar.textContent = !info.mix_stale ? "" : /^rebuilding/.test(info.mix_stale) ? "Sound: " + info.mix_stale + ". The bar at the bottom offers it when it's ready (R)."
     : "Sound is not this cut's: " + info.mix_stale + ".";
   bar.style.display = info.mix_stale ? "block" : "none";
   const f = $("film");
@@ -232,16 +233,31 @@ function tick() {
   requestAnimationFrame(tick);
 }
 
+// The page never reloads by itself: the owner keeps watching and noting the cut he has while a thread edits the film
+// (2026-12-05: "I can't use the dashboard when you're working"). When the files on disk change, a bar says so; once
+// they make a whole cut again (the server's "ready": timeline matches the script, the mix is this cut's), it offers
+// the new cut, and R or the button loads it at the same moment. His sound is a frozen copy of what he loaded.
+let newer = false;
 async function poll() {
   try {
-    const { mtime } = await (await fetch("/api/mtime")).json();
-    if (lastMtime && mtime > lastMtime) {
-      const was = playing; pause(); loadFilm(t);
-      $("flash").classList.add("show"); setTimeout(() => $("flash").classList.remove("show"), 1200);
-      if (was) setTimeout(play, 400);
-    }
-    lastMtime = mtime;
+    const st = await (await fetch("/api/state")).json();
+    if (!lastMtime) lastMtime = st.mtime;
+    newer = newer || st.mtime > lastMtime + 1e-6;
+    const bar = $("newcut");
+    if (!newer) { bar.style.display = "none"; return; }
+    bar.style.display = "flex";
+    $("newcutText").textContent = st.ready ? "A new cut is ready. You're still on the one you loaded."
+      : "A new cut is being made (" + (st.why || "files changing") + "). You're still on the one you loaded; notes go in as normal.";
+    $("newcutLoad").hidden = !st.ready;
   } catch (e) {}
+}
+async function loadNewCut() {
+  const was = playing; pause();
+  try { lastMtime = (await (await fetch("/api/state")).json()).mtime; } catch (e) {}
+  newer = false; $("newcut").style.display = "none";
+  await loadFilm(t);
+  $("flash").classList.add("show"); setTimeout(() => $("flash").classList.remove("show"), 1200);
+  if (was) setTimeout(play, 400);
 }
 
 // ── timeline ─────────────────────────────────────────────
@@ -356,7 +372,7 @@ $("noteForm").addEventListener("submit", async e => {
   if (!text) return;
   const sc = sceneAt(t);
   await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ t, text, region, where: (sc ? sc.name : "") + barBeat(t).replace(" · ", " ") }) });
+    body: JSON.stringify({ t, text, region, cut: info.cut, where: (sc ? sc.name : "") + barBeat(t).replace(" · ", " ") }) });
   $("noteText").value = ""; $("noteText").blur(); setRegion(null); loadNotes();
 });
 $("noteText").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("noteForm").requestSubmit(); } });
@@ -586,7 +602,9 @@ window.addEventListener("keydown", e => {
   else if (e.key === "o" || e.key === "O") $("showRings").onclick();
   else if (e.key === "d" || e.key === "D") $("hideDone").onclick();
   else if (e.key === "m" || e.key === "M") $("mute").onclick();
+  else if ((e.key === "r" || e.key === "R") && !$("newcutLoad").hidden && newer) loadNewCut();
 });
+$("newcutLoad").onclick = loadNewCut;
 init();
 </script>
 </body>

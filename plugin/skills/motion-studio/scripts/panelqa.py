@@ -22,6 +22,10 @@ from pathlib import Path
 
 import numpy as np
 
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from atomicfile import atomic  # noqa: E402  (a panel the dashboard may be showing is swapped in one rename)
+
 MAX_IMAGES = 2              # reference images per call (refs + plate); identity mixes above this
 MAX_WORDS = 80              # klein reads 512 tokens and weights the end lightly; one action and one setting fit in 40-80
 MAX_CHARS = 2               # characters in frame; attention bleeds between look-alike subjects
@@ -827,8 +831,9 @@ def accept(film, rid, seed=None):
         if not out or (seed or 1) != 1:
             raise SystemExit(f"{rid} has no output to accept")
         shutil.copy2(src, rdir / ("before" + src.suffix))
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-frames:v", "1",
-                        *(["-q:v", "2"] if src.suffix.lower() in (".jpg", ".jpeg") else []), str(src)], check=True)
+        with atomic(src) as part:             # the dashboard may be showing this panel
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-frames:v", "1",
+                            *(["-q:v", "2"] if src.suffix.lower() in (".jpg", ".jpeg") else []), str(part)], check=True)
         seq = 1 + max([x.get("accepted_seq", 0) for x in log] or [0])
         e.update(status="accepted", accepted_seed=1, accepted_seq=seq, accepted_at=time.strftime("%Y-%m-%d %H:%M"))
         log_path.write_text(json.dumps(log, indent=1, ensure_ascii=False) + "\n")
@@ -857,9 +862,10 @@ def accept(film, rid, seed=None):
         new = unsharp(redrawn(out, side, gain, off), (c or {}).get("sharpen", 0.0))
         write_rgb(paste(base, new, e["crop"], e["region"], e["feather"], e.get("open_sides", "")), tmp)
     keep = png_stamps(src)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-frames:v", "1",
-                    *(["-q:v", "2"] if src.suffix.lower() in (".jpg", ".jpeg") else []), str(src)], check=True)
-    restamp(src, keep, draft=e.get("model") in GENERATORS and e.get("model"))
+    with atomic(src) as part:                 # written and stamped beside it, then swapped in one rename
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-frames:v", "1",
+                        *(["-q:v", "2"] if src.suffix.lower() in (".jpg", ".jpeg") else []), str(part)], check=True)
+        restamp(part, keep, draft=e.get("model") in GENERATORS and e.get("model"))
     seq = 1 + max([x.get("accepted_seq", 0) for x in log] or [0])
     e.update(status="accepted", accepted_seed=seed, accepted_seq=seq, accepted_at=time.strftime("%Y-%m-%d %H:%M"))
     log_path.write_text(json.dumps(log, indent=1, ensure_ascii=False) + "\n")
@@ -875,7 +881,8 @@ def revert(film, rid):
     later = [x["id"] for x in log if x["image"] == e["image"] and x.get("status") == "accepted" and x.get("accepted_seq", 0) > e.get("accepted_seq", 0)]
     if later:
         raise SystemExit(f"revert {', '.join(later)} first: they were accepted on top of {rid}")
-    shutil.copy2(before, src)
+    with atomic(src) as part:
+        shutil.copy2(before, part)
     e.update(status="reverted", reverted_at=time.strftime("%Y-%m-%d %H:%M"))
     log_path.write_text(json.dumps(log, indent=1, ensure_ascii=False) + "\n")
     return src

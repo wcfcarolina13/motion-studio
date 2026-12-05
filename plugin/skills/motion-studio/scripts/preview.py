@@ -3,7 +3,10 @@
 Serves preview.html at "/" (the Browser pane only accepts an origin), the film's folder tree under /w/,
 and a small API:
   GET  /api/info            film name, film URL, sound URL (out/mix.wav when it is this cut's, else out/narration.wav) and why
-  GET  /api/mtime           newest mtime of the film's sources and mix: the page polls it to hot-reload
+  GET  /api/state           newest source time, whether the files on disk are a whole cut ("ready") and why not, and the cut
+                            (the page polls it and offers a reload; it never reloads by itself, so the owner can keep
+                            watching and noting while a thread edits)
+  GET  /api/mtime           newest mtime of the film's sources and mix (older pages)
   GET  /api/notes           notes.json
   POST /api/notes/<id>/done|open   the owner ticks a note done, or reopens it
   POST /api/notes           {"t": 12.3, "text": "hard cut here", "region"?: {"x","y","w","h"} in film pixels}
@@ -71,6 +74,60 @@ def start_remix(film, why):
     return True
 
 
+def frozen(film, rel, keep=3):
+    """A hard link to out/<rel> under review/dash/, named by its inode and time, so the page keeps hearing the sound it
+    loaded while a thread writes a new one (every engine write is a temp file swapped in by rename, atomicfile.py, so the
+    old inode stays whole). Falls back to a copy where links aren't allowed. Keeps the newest `keep`."""
+    import shutil
+    src = film / rel
+    st = src.stat()
+    d = film / "review" / "dash"
+    d.mkdir(parents=True, exist_ok=True)
+    dst = d / f"{src.stem}-{st.st_ino}-{st.st_mtime_ns}{src.suffix}"
+    if not dst.exists():
+        tmp = dst.with_name("." + dst.name)
+        try:
+            os.link(src, tmp)
+        except OSError:
+            shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    olds = sorted((p for p in d.glob(f"{src.stem}-*{src.suffix}") if p != dst), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in olds[keep - 1:]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return str(dst.relative_to(film))
+
+
+def cut_of(film):
+    """The cut timeline.js holds now: its script hash and length (notes record which cut they were written on)."""
+    try:
+        import longform
+        tl = longform.load_timeline(film)
+        return {"sha": tl.get("script_sha"), "duration": tl.get("duration")}
+    except Exception:
+        return {"sha": None, "duration": None}
+
+
+def state(film):
+    """For the page's poll: the newest source time, and whether what is on disk now is a whole cut a reload can show
+    (timeline.js matches script.json, and the mix is this cut's or there is none, and no rebuild is running). While a
+    thread is mid-edit the page keeps the cut it has and says a new one is being made."""
+    files = [p for pat in WATCH for p in film.glob(pat) if p.name != "notes.json"] + \
+            [film / "out" / n for n in ("mix.wav", "mix.json", "narration.wav")]
+    mtime = max((p.stat().st_mtime for p in files if p.exists()), default=0)
+    why = None
+    try:
+        import longform
+        why = longform.stale_timeline(film) or (longform.stale_mix(film) if not REMIX["running"] else "the sound is being rebuilt")
+    except Exception as e:
+        why = f"the film can't be read right now ({str(e)[:100]})"
+    if why and not REMIX["running"] and "mix" in why:
+        sound(film, "")                     # a stale mix: start its rebuild (sound() does, once per stale state)
+    return {"mtime": mtime, "ready": not why, "why": why, "cut": cut_of(film)}
+
+
 def sound(film, base):
     """What the dashboard plays under the picture: out/mix.wav when it is this cut's sound, else out/narration.wav (the
     voice alone, which timeline makes with the cut) and the reason, which the page shows in a red bar. 2026-11-28: the
@@ -84,13 +141,13 @@ def sound(film, base):
         except Exception as e:                       # can't tell: say so rather than play it as if it were current
             why = f"could not check out/mix.wav ({str(e)[:120]})"
         if not why:
-            return {"mix": base + "out/mix.wav", "mix_stale": None}
+            return {"mix": base + frozen(film, "out/mix.wav"), "mix_stale": None}
         if not why.startswith("could not check") and start_remix(film, why):
             why = "rebuilding this cut's sound now (" + why + ")"
         elif REMIX["why"]:
             why = REMIX["why"]
     if narr.exists():
-        return {"mix": base + "out/narration.wav", "mix_stale": (why + ": playing the voice alone (out/narration.wav)") if why else None}
+        return {"mix": base + frozen(film, "out/narration.wav"), "mix_stale": (why + ": playing the voice alone (out/narration.wav)") if why else None}
     return {"mix": None, "mix_stale": (why + ": nothing played") if why else None}
 
 def notes_path(film):
@@ -292,7 +349,9 @@ def make_handler(film: Path, key=None):
             if path == "/":
                 return self._file(HERE / "preview.html")
             if path == "/api/info":
-                return self._json(dict({"film": film.name, "url": base + "film.html"}, **sound(film, base)))
+                return self._json(dict({"film": film.name, "url": base + "film.html", "cut": cut_of(film)}, **sound(film, base)))
+            if path == "/api/state":
+                return self._json(state(film))
             if path == "/api/mtime":
                 files = [p for pat in WATCH for p in film.glob(pat) if p.name != "notes.json"] + [film / "out" / n for n in ("mix.wav", "mix.json", "narration.wav")]   # notes must not reload the film
                 return self._json({"mtime": max((p.stat().st_mtime for p in files if p.exists()), default=0)})
@@ -371,6 +430,10 @@ def make_handler(film: Path, key=None):
                 data = load_notes(film)
                 note = {"id": 1 + max((n["id"] for n in data["notes"]), default=0), "t": round(float(body.get("t", 0)), 3),
                         "where": body.get("where", ""), "text": text, "status": "open", "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+                if isinstance(body.get("cut"), dict):   # the cut he was watching, which may be older than the one on disk
+                    note["cut"] = {k: body["cut"].get(k) for k in ("sha", "duration")}
+                    if note["cut"].get("sha") != cut_of(film).get("sha"):
+                        note["older_cut"] = True      # its t and still are from an earlier cut: match by what he describes
                 if take:
                     # the take's own file is its still: the rendered frame shows whichever take the film is built with
                     note.update(t=take.pop("t"), where=take.pop("where"), still=take["path"], take=take)
