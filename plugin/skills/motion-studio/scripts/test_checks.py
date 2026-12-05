@@ -49,6 +49,27 @@ class TextAcrossCuts(unittest.TestCase):
         moved = [(t, [row(r[0], r[1], 600 if r[0] == "t1" else 900) for r in rows], p) for t, rows, p in smp]
         self.assertEqual(len(longform.text_holds(moved, 3.5, [], 0.25)), 2)      # a figure that jumps is a new reading
 
+    def test_a_dissolve_and_another_scene_space(self):
+        # federal v3 after #234: across a state cut the copies dissolve (both up, neither fully) and the next segment's
+        # scene space puts the same on-screen figure at other scene coordinates
+        import longform
+        def row(tid, seg, full, sx):           # scene x differs per segment; the screen box is the same
+            return [tid, seg, "$23,450", full, sx, 300, 180, 60, 0, 48, 700, 400, 180, 60]
+        smp = []
+        for k in range(16):
+            t, rows = round(k * 0.25, 2), []
+            if k < 7:
+                rows.append(row("t1", "a", 1 if k < 5 else 0, 600))                # fades out over samples 5-6
+            if k >= 5 and k < 14:
+                rows.append(row("t2", "b", 1 if k >= 7 else 0, 200))               # fades in over samples 5-6
+            smp.append((t, rows, None))
+        sheet = longform.text_holds(smp, 4.0, [], 0.25)
+        self.assertEqual(len(sheet), 1, sheet)
+        self.assertAlmostEqual(sheet[0]["hold"], 3.5)
+        # a one-sample gap where neither copy is past half opacity still joins
+        gapped = [(t, [r for r in rows if not (5 <= round(t / 0.25) <= 5)], p) for t, rows, p in smp]
+        self.assertEqual(len(longform.text_holds(gapped, 4.0, [], 0.25)), 1)
+
 class TechniqueMix(unittest.TestCase):
     """One technique carrying most of an episode, or the same mix as the last one, warns (2026-12-05; thresholds are guesses)."""
     def test_mix_and_previous(self):
