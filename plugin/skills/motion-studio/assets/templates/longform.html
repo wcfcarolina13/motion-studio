@@ -34,6 +34,19 @@ K.setup({ format: TL.format || "16x9", bpm: 60, bars: Math.ceil(TL.duration / 4)
           palette: TL.palette || {} });
 K.DUR = TL.duration; window.STUDIO.duration = TL.duration;
 const C = K.C, W = K.W, H = K.H;
+// a gain or loss colour drawn as text on paper must read at the factory's 4.5:1 (WCAG AA): the old default green
+// #2E7D32 was 4.39 on the HUD's paper and a federal counter measured 4.3 (2026-12-05). A theme colour under the floor is
+// darkened in steps, keeping its hue, until it clears 4.6 against that paper; a dark ground is left alone
+const POS_DEFAULT = "#276E2C";
+const readOn = (col, bg, min = 4.6) => {
+  const rgb = h => { const n = parseInt(String(h).replace("#", "").slice(0, 6), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const L = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  if (!/^#[0-9a-f]{6}$/i.test(String(col)) || !/^#[0-9a-f]{6}$/i.test(String(bg))) return col;
+  const lb = L(rgb(bg)); if (lb < 0.4) return col;
+  let c = rgb(col);
+  for (let i = 0; i < 40 && (lb + 0.05) / (L(c) + 0.05) < min; i++) c = c.map(v => Math.round(v * 0.94));
+  return "#" + c.map(v => v.toString(16).padStart(2, "0")).join("");
+};
 // the stage's theme: every colour the stage, sms and phone-card scenes draw with, in groups (set, light, shadow, fore,
 // bubble, card), so a kit restyles them from script.json's "theme" instead of patching strings. Each group merges over
 // these defaults, which are the house look, so a film without "theme" renders exactly as before. Any value is an SVG
@@ -667,7 +680,7 @@ B.chart = (s, g) => {
     return [SEGS[a].t0, SEGS[b].t1]; })();
   // collage style: the map's paper, Caslon type, labels on paper scraps, and the title on a card with a yellow FIG label
   const CL = COLLAGE, PAPERC = d.paper || (CL ? HO.PAL.board : lumOf(C.BG) > 0.6 ? C.BG : "#F1EDE4"), INKC = d.ink || (lumOf(C.INK) < 0.5 ? C.INK : "#1f1d1a");
-  const NEGC = C.NEG || "#B3261E", POSC = C.POS || "#2E7D32", MUTE = "#8c867a";
+  const NEGC = readOn(C.NEG || "#B3261E", PAPERC), POSC = readOn(C.POS || POS_DEFAULT, PAPERC), MUTE = "#8c867a";
   const PALETTE = [INKC, C.ACCENT, "#2f5d8a", "#7b4b94", "#8a5a2b", "#3d7a74"];
   const yf = (d.y || {}).format || "number";
   K.el("rect", { x: -400, y: -400, width: W + 800, height: H + 800, fill: PAPERC }, g);
@@ -1766,7 +1779,7 @@ function panelCallouts(d, s, IW, IH, camAt, card) {
   if (!list.length) return () => {};
   const warn = m => (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: ${m}`);
   const PAPER = "#F1EDE4", lum = h => { const n = parseInt(String(h).replace("#", "").slice(0, 6), 16); return ((n >> 16 & 255) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114) / 255; };
-  const INK = /^#[0-9a-f]{6}$/i.test(C.INK) && lum(C.INK) > 0.5 ? "#1f1d1a" : C.INK, NEG = C.NEG || "#B3261E", POS = C.POS || "#2E7D32";
+  const INK = /^#[0-9a-f]{6}$/i.test(C.INK) && lum(C.INK) > 0.5 ? "#1f1d1a" : C.INK, NEG = readOn(C.NEG || "#B3261E", PAPER), POS = readOn(C.POS || POS_DEFAULT, PAPER);
   const meas = K.text("", {}, s.ov);
   const width = (str, attrs) => { Object.entries(attrs).forEach(([k, v]) => meas.setAttribute(k, v)); meas.textContent = str; return meas.getComputedTextLength(); };
   const wrap = (str, attrs, maxW, maxLines) => {
@@ -2169,15 +2182,29 @@ B.panel = (s, g) => {
   // adjacent panels on the same still are one shot: one camera move across the run, from the first panel's camera, so
   // the cut between them is invisible instead of a jump back to the same picture (owner's note, 2026-11-27). A panel
   // with its own camera object starts a new move (timeline warns about it); a camera name on a later panel is ignored
+  // A flipbook joins a run by its ends: its first shown frame to the panel before, its last to the panel after
+  // (federal v3, 2026-12-05: a continue-join panel on a flipbook's last still started from its own default framing, a
+  // visible jump). A run passes through a flipbook only at its ends; a frame's own camera carries on across the join
   const run = (() => {
-    const i = SEGS.indexOf(s), same = j => { const x = SEGS[j]; return !!(x && x.type === "panel" && x.data && d.image && !d.clip
-      && x.data.image === d.image && !x.data.clip); }, own = j => typeof (SEGS[j].data || {}).camera === "object";
+    const i = SEGS.indexOf(s), P = j => { const x = SEGS[j]; return x && x.type === "panel" && x.data && !x.data.clip ? x.data : null; };
+    const fr = (x, k) => { const f = (x.frames || [])[k]; return f && typeof f === "object" ? f : f ? { image: f } : null; };
+    const fl = x => x.flips && x.flips.length ? x.flips : [[0, 0]];
+    const head = x => x.frames && x.frames.length ? fr(x, fl(x)[0][1]) || {} : { image: x.image };
+    const tail = x => x.frames && x.frames.length ? fr(x, fl(x)[fl(x).length - 1][1]) || {} : { image: x.image };
+    const multi = x => !!(x.frames && x.frames.length > 1 && new Set(fl(x).map(([, k]) => (fr(x, k) || {}).image)).size > 1);
+    // j's last picture runs on into j + 1's first: same still, and j + 1 starts no move of its own
+    const joins = j => { const x = P(j), y = P(j + 1); if (!x || !y) return false;
+      const t = tail(x), h = head(y); return !!(t.image && t.image === h.image && typeof y.camera !== "object" && !h.camera); };
     let a = i, b = i;
-    while (a > 0 && same(a - 1) && !own(a)) a--;
-    while (same(b + 1) && !own(b + 1)) b++;
-    return { t0: SEGS[a].t0, t1: SEGS[b].t1, first: SEGS[a] };
+    while (a > 0 && joins(a - 1) && !(a !== i && multi(SEGS[a].data))) a--;
+    while (joins(b) && !(b !== i && multi(SEGS[b].data))) b++;
+    // the move starts at the run's first segment, or at the last flip of a flipbook whose last frame brings a camera
+    const f0 = SEGS[a].data, tf = a !== i && f0.frames && f0.frames.length ? tail(f0) : null;
+    const t0 = tf && tf.camera ? fl(f0)[fl(f0).length - 1][0] : SEGS[a].t0;
+    const cam0 = tf && tf.camera ? panelCam({ ...f0, camera: tf.camera, focus: tf.focus || f0.focus, shot: tf.shot || f0.shot }) : null;
+    return { t0, t1: SEGS[b].t1, first: SEGS[a], cam: cam0 };
   })();
-  const cam = panelCam(run.first.data);
+  const cam = run.cam || panelCam(run.first.data);
   // a flipbook frame may bring its own camera ({"image", "at", "camera", "focus"?, "shot"?}): the cut reframes, and that
   // camera runs across the frame's own time on screen. "enter": "whip" (or "whip-left") on a frame hides the cut inside
   // a fast blurred pan: the picture starts moving WHIP s before the flip and settles WHIP s after it
@@ -2197,7 +2224,7 @@ B.panel = (s, g) => {
     if (imgs.length > 1) {
       let i = 0; while (i + 1 < flips.length && t + 1e-4 >= flips[i + 1][0]) i++;
       const k = flips[i][1];
-      if (fcams[k]) { c = fcams[k]; a0 = flips[i][0]; a1 = i + 1 < flips.length ? flips[i + 1][0] : s.t1; }
+      if (fcams[k]) { c = fcams[k]; a0 = flips[i][0]; a1 = i + 1 < flips.length ? flips[i + 1][0] : run.t1; }
     }
     const end = fz != null ? Math.min(fz, a1) : a1;
     // the move's ease (PANEL_EASE): "linear" moves at one speed from the first frame to the cut, so a shot never opens
@@ -2579,7 +2606,7 @@ const showLabel = (el, runs, t) => {
 // does the same for the tag card; "tag": null removes it. Both are read like any other text (size, overlap, contrast,
 // reading time). While the counter is up, the chapter label (top right) is hidden.
 // shared by the HUD, the stat card and the tracker: paper cards, dark ink, a loss in red and a gain in green
-const HUD_PAPER = "#F1EDE4", HUD_NEG = C.NEG || "#B3261E", HUD_POS = C.POS || "#2E7D32";
+const HUD_PAPER = "#F1EDE4", HUD_NEG = readOn(C.NEG || "#B3261E", HUD_PAPER), HUD_POS = readOn(C.POS || POS_DEFAULT, HUD_PAPER);
 // the cards are paper whatever the film's palette, so their ink must be dark: on the engine's default dark palette C.INK
 // is a light grey, and a tag read as light on light (2026-11-26)
 const HUD_INK = (() => { const h = C.INK, n = parseInt(String(h).replace("#", "").slice(0, 6), 16);
@@ -2646,6 +2673,7 @@ const HUD = (() => {
       run.push(c); });
     close(); }
   // the hero: a change lands big near the centre on its word, counts there, holds, then flies and shrinks into the card
+  // (its number and chip carry data-carry, the figure they show, so check reads hero and card as one reading of it)
   // with its chip (owner, 2026-11-27: a cash change sat "in the corner with very little connection to what's being said.
   // It should have better animation to grab attention before it gets shoved over here in the corner"). On "hero": true,
   // and by default on the first change in each chapter ("hero": false turns it off). Times scale down to fit before the
@@ -2793,6 +2821,8 @@ const HUD = (() => {
         let yy = y + 14;
         cLab.textContent = show.label.toUpperCase(); if (show.label) { yy += 24; K.set(cLab, { x: right - 24, y: yy }); }
         yy += READ * 1.0 + (show.label ? 8 : 4);
+        // which figure the card shows (the one before, while a hero is still on its way): check joins on it
+        cVal.setAttribute("data-carry", "counter " + (on && hero && !landed && show.prev ? show.prev.value : show.value));
         cVal.textContent = txt; K.set(cVal, { x: right - 24, y: yy, fill: n < 0 ? NEG : n > 0 ? POS : INK });
         cNote.textContent = show.note; if (show.note) K.set(cNote, { x: right - 24, y: yy + (COLLAGE ? 36 : 30) });
         [cBarT, cBarF, cBarZ].forEach(e => K.show(e, !!show.barR));
@@ -2817,6 +2847,7 @@ const HUD = (() => {
           if (COLLAGE) { paperOf(dShadow, right - cw + 3, cy + 5, cw, ch, 81); paperOf(dChip, right - cw, cy, cw, ch, 80); }
           else K.set(dChip, { x: right - cw, y: cy, width: cw, height: ch, fill: col });
           dLab.textContent = show.dlab.toUpperCase(); K.set(dLab, { x: right - 22, y: cy + 30, fill: COLLAGE ? INK : PAPER });
+          dVal.setAttribute("data-carry", "chip " + dd.text);
           dVal.textContent = dd.text; K.set(dVal, { x: right - 22, y: cy + lh + READ * 0.95, fill: COLLAGE ? col : PAPER });
           dG.setAttribute("opacity", da.toFixed(3));
           dG.setAttribute("transform", `rotate(0.8 ${right} ${top})`);
@@ -2829,6 +2860,7 @@ const HUD = (() => {
         const q = K.prog(t, hh_.t0 + 0.1, hh_.t0 + 0.1 + hh_.count);
         let n = c.p.n;
         if (c.prev && c.prev.p && q < 1) n = c.prev.p.n + (c.p.n - c.prev.p.n) * K.eout(Math.floor(q * 18) / 18);
+        hVal.setAttribute("data-carry", "counter " + c.value);
         hVal.textContent = fmt(c.p, n); K.set(hVal, { fill: n < 0 ? NEG : n > 0 ? POS : INK });
         hLab.textContent = c.label.toUpperCase();
         const dd = c.d, dw = hh_.dw, w = hh_.w, lh = c.label ? 50 : 0, h = 30 + lh + HS * 1.05 + 30;
@@ -2846,6 +2878,7 @@ const HUD = (() => {
         const ca = K.eout(K.prog(t, hh_.t0 + 0.1 + hh_.count * 0.8, hh_.t0 + 0.3 + hh_.count));   // the chip once the count lands
         K.show(hChip, !!dd && ca > 0.01); K.show(hDel, !!dd && ca > 0.01);
         if (dd) {
+          hDel.setAttribute("data-carry", "chip " + dd.text);
           hDel.textContent = dd.text;
           const chy = y0 + h + 18;
           if (COLLAGE) { paperOf(hChip, cx - dw / 2, chy, dw, READ * 1.25, 82); hChip.setAttribute("opacity", ca.toFixed(3)); }
