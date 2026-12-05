@@ -728,6 +728,11 @@ def engine_drift(film, segs):
     probs = [f'{sg["id"]}: scene type "{sg["type"]}" is not in this film\'s film.html (it would draw as "undefined"); '
              f'run `longform.py init {film}` to refresh the engine files (script.json is kept)'
              for sg in segs if sg["type"] not in known]
+    if "geometricPrecision" not in html and any(sg.get("type") in ("panel", "map", "set3d") for sg in segs):
+        # lettering that rides a camera re-snaps to pixels each frame without it, and wiggles (owner's "flickering",
+        # federal film, 2026-12-05)
+        probs.append(f"film.html draws text with pixel hinting, so lettering on a moving camera wiggles; run `longform.py init "
+                     f"{film}` to refresh the engine files (script.json is kept)")
     stale = [n for n, src in [("film.html", TEMPLATE)] + [(f, HERE / f) for f in ENGINE_FILES]
              if (film / n).exists() and (film / n).read_bytes() != src.read_bytes()]
     warns = [f"engine files differ from the engine's: {', '.join(stale)}; run `longform.py init {film}` to refresh them "

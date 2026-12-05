@@ -933,6 +933,36 @@ class Set3D(unittest.TestCase):
                 shutil.copy(longform.HERE / f, film / f)
             self.assertEqual(longform.engine_drift(film, [self.SEG]), ([], []))
 
+    def test_old_page_with_hinted_text_is_stopped(self):
+        # federal film, 2026-12-05: panel lettering wiggled under a push because the page hinted its text to pixels
+        import longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "film.html").write_text(longform.TEMPLATE.read_text().replace("text-rendering: geometricPrecision;", ""))
+            panel = {"id": "p", "type": "panel", "data": {"image": "a.png"}}
+            probs, _ = longform.engine_drift(film, [panel])
+            self.assertTrue(any("pixel hinting" in p for p in probs), probs)
+            self.assertFalse([p for p in longform.engine_drift(film, [{"id": "s", "type": "statement"}])[0] if "hinting" in p])
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            self.assertEqual(longform.engine_drift(film, [panel])[0], [])
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_text_keeps_its_outlines(self):
+        import json, longform, render
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            segs = [{"id": "a", "type": "statement", "t0": 0, "t1": 3, "data": {"text": "Forty units"}}]
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 3, "segments": segs}) + ";\n")
+            with render.Film(film) as f:
+                f.seek(1.0)
+                modes = f.page.evaluate("[...document.querySelectorAll('#svg text')].map(e => getComputedStyle(e).textRendering)")
+        self.assertTrue(modes); self.assertEqual(set(modes), {"geometricprecision"})
+
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_renders_and_moves(self):
         import json, longform, render
