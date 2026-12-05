@@ -2841,7 +2841,7 @@ class SoundMatchesCut(unittest.TestCase):
             film, tl = self.film(d)
             longform.write_mix_stamp(film)
             self.assertIsNone(longform.stale_mix(film))
-            self.assertEqual(preview.sound(film, "/w/f/")["mix"], "/w/f/out/mix.wav")
+            self.assertRegex(preview.sound(film, "/w/f/")["mix"], r"^/w/f/review/dash/mix-\d+-\d+\.wav$")   # a frozen copy
             longform.require_fresh_mix(film, "check")                       # no refusal
             # a new cut: the script and the timeline's length change, the mix stays
             (film / "script.json").write_text(json.dumps({"title": "t2", "segments": []}))
@@ -2852,7 +2852,7 @@ class SoundMatchesCut(unittest.TestCase):
                 longform.require_fresh_mix(film, "final")
             self.assertIn("final refused", str(e.exception))
             snd = preview.sound(film, "/w/f/")
-            self.assertEqual(snd["mix"], "/w/f/out/narration.wav")           # the voice alone, never the old mix
+            self.assertRegex(snd["mix"], r"^/w/f/review/dash/narration-")    # the voice alone, never the old mix
             self.assertIn("playing the voice alone", snd["mix_stale"])
 
     def test_stale_mix_rebuilds_itself(self):
@@ -2888,8 +2888,43 @@ class SoundMatchesCut(unittest.TestCase):
                 if not preview.REMIX["running"]: break
                 time.sleep(0.1)
             self.assertIsNone(longform.stale_mix(film), preview.REMIX)       # the dashboard rebuilt it
-            self.assertEqual(preview.sound(film, "/w/f/")["mix"], "/w/f/out/mix.wav")
+            self.assertRegex(preview.sound(film, "/w/f/")["mix"], r"^/w/f/review/dash/mix-")
             self.assertEqual(json.loads((film / "out" / "mix.json").read_text())["args"], ["--no-whoosh", "--no-sfx"])
+
+    def test_dashboard_keeps_its_cut_while_files_change(self):
+        # 2026-12-05: the owner played a mix.wav while `mix` rewrote it (a black frame, "41.0 s, not 597.417 s") and
+        # couldn't review while a thread edited. Writes swap in by rename; the page hears a frozen link to what it loaded
+        import longform, preview, atomicfile
+        with tempfile.TemporaryDirectory() as d:
+            film, tl = self.film(d)
+            longform.write_mix_stamp(film)
+            first = preview.sound(film, "/w/f/")["mix"][len("/w/f/"):]
+            before = (film / first).read_bytes()
+            self.assertTrue(preview.state(film)["ready"])
+            # a writer mid-way: the temp file grows beside the real one, which stays whole
+            with atomicfile.atomic(film / "out" / "mix.wav") as tmp:
+                Path(tmp).write_bytes(b"RIFF half")
+                self.assertEqual((film / first).read_bytes(), before)
+                self.assertIsNone(longform.stale_mix(film))
+            # after the swap the frozen copy is still the old sound, and a reload gets a new frozen copy
+            self.assertEqual((film / first).read_bytes(), before)
+            self.assertEqual((film / "out" / "mix.wav").read_bytes(), b"RIFF half")
+            # the script changes: the disk is mid-edit, so the page is told not to load it yet
+            (film / "script.json").write_text(json.dumps({"title": "t9", "segments": []}))
+            st = preview.state(film)
+            self.assertFalse(st["ready"]); self.assertIn("script.json has changed", st["why"])
+            # a note written on the cut he is watching records it, and is marked when the disk has moved on
+            import http.client, threading as th
+            srv = preview.Server(("127.0.0.1", 0), preview.make_handler(film, None))
+            th.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+                c.request("POST", "/api/notes", json.dumps({"t": 1.0, "text": "cut here", "cut": {"sha": "old", "duration": 3.0}}),
+                          {"Content-Type": "application/json"})
+                note = json.loads(c.getresponse().read())
+            finally:
+                srv.shutdown()
+            self.assertEqual(note["cut"], {"sha": "old", "duration": 3.0}); self.assertTrue(note["older_cut"])
 
     def test_unstamped_mix_by_length(self):
         import longform
