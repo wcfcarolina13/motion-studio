@@ -1610,6 +1610,18 @@ function panelEnds(d) {
 // the same re-landing on lawn care)
 function carriedLines(sc, s) {
   const i = SEGS.indexOf(s), p = i > 0 ? SEGS[i - 1] : null, out = new Set();
+  const sameQ = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 4 && b.length === 4
+    && a.every((pt, k) => Math.abs(pt[0] - b[k][0]) < 0.004 && Math.abs(pt[1] - b[k][1]) < 0.004);
+  const lineTxt = l => String(typeof l === "string" ? l : l.text);
+  // inside one flipbook: another screen on the same quad, up until this one's first moment, across a flip that stays on
+  // the board (federal v3, 2026-12-05: "$16,404,490" greyed out and retyped at a state flip)
+  const d = s.data, fb = Array.isArray(d.flip_boards) ? d.flip_boards : null, my = Array.isArray(sc.spans) && sc.spans.length ? sc.spans[0][0] : s.t0;
+  if (fb && d.flips && my > s.t0 + 0.01) {
+    const fi = d.flips.findIndex(([ft]) => Math.abs(ft - my) < 0.05);
+    if (fi > 0 && fb[fi] != null && fb[fi] === fb[fi - 1])
+      screensOf(d).forEach(o => { if (o === sc || !sameQ(o.quad, sc.quad) || !(o.spans || []).some(([a, b]) => a < my && Math.abs(b - my) < 0.05)) return;
+        (o.lines || []).forEach(l => { const at = typeof l === "object" ? cueT(l, null) : null; if (at == null || at < my) out.add(lineTxt(l)); }); });
+  }
   if (!p || p.type !== "panel" || !p.data || p.data.clip || s.data.clip || Math.abs(p.t1 - s.t0) > 0.05) return out;
   if (!panelEnds(p.data)[1] || panelEnds(p.data)[1] !== panelEnds(s.data)[0]) return out;
   const same = (a, b) => a.length === 4 && b.length === 4 && a.every((pt, k) => Math.abs(pt[0] - b[k][0]) < 0.004 && Math.abs(pt[1] - b[k][1]) < 0.004);
@@ -2209,7 +2221,7 @@ B.panel = (s, g) => {
   }
   // adjacent panels on the same still are one shot: one camera move across the run, from the first panel's camera, so
   // the cut between them is invisible instead of a jump back to the same picture (owner's note, 2026-11-27). A panel
-  // with its own camera object starts a new move (timeline warns about it); a camera name on a later panel is ignored
+  // with its own camera object starts a new move from the framing at the cut; a camera name on a later panel is ignored
   // "Same still" means the same board: timeline names altered copies of one still as one (assign_boards).
   // A flipbook joins a run by its ends: its first shown frame to the panel before, its last to the panel after
   // (federal v3, 2026-12-05: a continue-join panel on a flipbook's last still started from its own default framing, a
@@ -2248,18 +2260,39 @@ B.panel = (s, g) => {
   const sh = d.shake ? { t: cueT(d.shake, s.t0), a: d.shake.amp || 14 } : null;
   // the camera as a pure function of t, also handed to check (STUDIO.panelCam), which predicts from it and the still how
   // much the picture will move before anything is rendered
+  // a camera of its own on a cut that stays on the board (a panel, or a flipbook frame, on a state of the still just
+  // shown) starts from where the picture was framed at the cut and moves on to its own "to", instead of resetting to
+  // its "from" (federal v3, 2026-12-05: about 50 small zoom pops, 1.04 to 1.0, at same-board cuts). "board": false on
+  // the panel makes the cut a real reframe
+  const si = SEGS.indexOf(s), pv = si > 0 ? SEGS[si - 1] : null;
+  const fb = Array.isArray(d.flip_boards) ? d.flip_boards : null;
+  const inFrom = !!(pv && pv.type === "panel" && pv.data && !pv.data.clip && !d.clip && d.board !== false && Math.abs(pv.t1 - s.t0) < 0.05
+    && panelEnds(pv.data)[1] && panelEnds(pv.data)[1] === panelEnds(d)[0]);
+  const held = {};
+  const carried = (c, i, at) => {          // c started from the framing just before `at` (flip i; -1: the panel's start)
+    const key = i + 1;
+    if (key in held) return held[key];
+    let q = null;
+    if (i <= 0 && inFrom) { const pc = window.STUDIO.panelCam && window.STUDIO.panelCam[pv.id];
+      if (!pc) return c;                   // not built yet: ask again later rather than keep the reset
+      const r = pc.at(at - 1e-3); q = { x: r.cx / pc.iw, y: r.cy / pc.ih, z: r.z }; }
+    else if (i > 0 && fb && fb[i] != null && fb[i] === fb[i - 1]) { held[key] = c; const r = camAt(at - 1e-3); q = { x: r.cx / IW, y: r.cy / IH, z: r.z }; }
+    held[key] = q ? { ...c, from: q } : c;
+    return held[key];
+  };
   const camAt = t => {
     let c = cam, a0 = run.t0, a1 = run.t1;
+    if (run.first === s && typeof d.camera === "object") c = carried(cam, -1, s.t0);
     if (imgs.length > 1) {
       let i = 0; while (i + 1 < flips.length && t + 1e-4 >= flips[i + 1][0]) i++;
       const k = flips[i][1];
-      if (fcams[k]) { c = fcams[k]; a0 = flips[i][0]; a1 = i + 1 < flips.length ? flips[i + 1][0] : run.t1; }
+      if (fcams[k]) { c = carried(fcams[k], i, Math.max(flips[i][0], s.t0)); a0 = flips[i][0]; a1 = i + 1 < flips.length ? flips[i + 1][0] : run.t1; }
     }
     const end = fz != null ? Math.min(fz, a1) : a1;
     // the move's ease (PANEL_EASE): "linear" moves at one speed from the first frame to the cut, so a shot never opens
     // from a standstill (lawn care final, 2026-12-04: 8 openings under the motion floor on the in-out ease); a freeze
     // still settles into its hold
-    const en = c.ease || (c === cam ? run.first.data.ease : d.ease) || TL.panel_ease || "inout";   // a run of panels on one still eases as one move
+    const en = c.ease || (c === cam || c.to === cam.to ? run.first.data.ease : d.ease) || TL.panel_ease || "inout";   // a run of panels on one still eases as one move
     const p = (fz != null && en === "linear" ? K.eout : PANEL_EASE[en] || K.eio)(K.prog(Math.min(t, end), a0, end));
     const cam_ = c;
     let z = Math.exp(K.lerp(Math.log(cam_.from.z), Math.log(cam_.to.z), p));

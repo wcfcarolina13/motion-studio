@@ -1444,10 +1444,9 @@ def cmd_timeline(a):
         print("WARN", w)
     # adjacent panels on one still play as one camera move; a camera object on the later one restarts it, a cut back to
     # the same picture (owner's note, 2026-11-27)
+    # a camera object on a cut that stays on the board now starts from the framing at the cut (film.html), so it no
+    # longer cuts back to the same picture and needs no warning
     assign_boards(film, segs)
-    for q_id, p_id in restarts_same_still(segs):
-        print("WARN", f"{q_id}: same still as {p_id}'s last picture with its own camera: it cuts back to the same picture. "
-                      f"Drop its camera to carry {p_id}'s move on, or use another still")
     drift, drift_warn = engine_drift(film, segs)
     problems += drift
     for w in drift_warn:
@@ -3413,6 +3412,8 @@ def assign_boards(film, segs):
                 else:
                     labels.append(im)
         d["ends_board"] = [labels[0], labels[-1]]
+        if d.get("frames"):
+            d["flip_boards"] = labels                      # one per flip: a flip between equal names is a state cut
         d["one_board"] = len(set(labels)) == 1
         prev = (d.get("board") if isinstance(d.get("board"), str) else None, ims[-1], labels[-1])
 
@@ -3428,21 +3429,6 @@ def panel_ends(seg):
     flips = d.get("flips") or [[seg.get("t0", 0), 0]]
     img = lambda k: (lambda f: f.get("image") if isinstance(f, dict) else f)(d["frames"][k]) if k < len(d["frames"]) else None
     return img(flips[0][1]), img(flips[-1][1])
-
-
-def restarts_same_still(segs):
-    """[(id, previous id)] for each panel that opens on the still the panel before it ended on, but starts a camera
-    move of its own (a camera object, or its first flipbook frame's): a cut back to the same picture."""
-    out = []
-    for p_, q_ in zip(segs, segs[1:]):
-        dp, dq = p_.get("data") or {}, q_.get("data") or {}
-        if p_["type"] != "panel" or q_["type"] != "panel" or dp.get("clip") or dq.get("clip"):
-            continue
-        tail, head = panel_ends(p_)[1], panel_ends(q_)[0]
-        f0 = (dq.get("frames") or [None])[((dq.get("flips") or [[0, 0]])[0][1])] if dq.get("frames") else None
-        if tail and tail == head and (isinstance(dq.get("camera"), dict) or (isinstance(f0, dict) and f0.get("camera"))):
-            out.append((q_["id"], p_["id"]))
-    return out
 
 
 def panel_flips(seg, fps=FPS):
