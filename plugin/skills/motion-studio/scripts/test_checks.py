@@ -30,6 +30,38 @@ def clip(path, still_first):
     subprocess.run(cmd, check=True)
 
 
+
+SUBSTANCE = {"new": "The first episode about a hauler who lost money on federal paperwork alone.", "same_outcome": False,
+             "stance": "A first-year owner should skip federal bids until the books show three clean months.",
+             "stance_by": "owner", "crowd_attributed": True}
+
+
+class Substance(unittest.TestCase):
+    """lines refuses to hand over narration until the episode says what it adds and where it stands (policy 1311392)."""
+    def test_lines_needs_substance(self):
+        import argparse, longform
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); film = root / "ep2"; film.mkdir()
+            sc = {"title": "t", "segments": [{"id": "s1", "narration": "Plain words here."}]}
+            (film / "script.json").write_text(json.dumps(sc))
+            with self.assertRaises(SystemExit) as e:
+                longform.cmd_lines(argparse.Namespace(film=str(film), allow_homographs=False, json=False))
+            self.assertIn('no "substance"', str(e.exception))
+            bad = dict(SUBSTANCE, new="Something new.", same_outcome=True, stance_by="", crowd_attributed=None)
+            p = longform.substance_problems(film, dict(sc, substance=bad))
+            self.assertEqual([x.split(":")[0] for x in p], ['substance "new"', 'substance "same_outcome"', 'substance "stance_by"',
+                                                           'substance "crowd_attributed"'])
+            self.assertEqual(longform.substance_problems(film, dict(sc, substance=SUBSTANCE)), [])
+            # the same M1 sentence as another film beside it
+            (root / "ep1").mkdir(); (root / "ep1" / "script.json").write_text(json.dumps(dict(sc, substance=SUBSTANCE)))
+            p = longform.substance_problems(film, dict(sc, substance=SUBSTANCE))
+            self.assertEqual(len(p), 1); self.assertIn("ep1", p[0])
+            self.assertEqual(longform.substance_problems(film, dict(sc, short_of={"film": "../ep1"})), [])     # a cut Short
+            (film / "script.json").write_text(json.dumps(dict(sc, substance=dict(SUBSTANCE, new=SUBSTANCE["new"] + " Again."))))
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                longform.cmd_lines(argparse.Namespace(film=str(film), allow_homographs=False, json=False))
+            self.assertIn("s1\tPlain words here.", out.getvalue())
+
 class Motion(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -443,7 +475,8 @@ class AiTells(unittest.TestCase):
             self.assertTrue(longform.tell_problems(film, sc, page=False))
             sc["allow_tells"] = ["published by Jobber"]
             self.assertFalse(longform.tell_problems(film, sc, page=False))
-            (film / "script.json").write_text(json.dumps({"title": "t", "segments": [{"id": "s1", "narration": "A truck, built by Ford, hauls it."}]}))
+            (film / "script.json").write_text(json.dumps({"title": "t", "substance": SUBSTANCE,
+                                                          "segments": [{"id": "s1", "narration": "A truck, built by Ford, hauls it."}]}))
             with self.assertRaises(SystemExit) as e:
                 longform.cmd_lines(argparse.Namespace(film=str(film), allow_homographs=False))
             self.assertIn("AI tells", str(e.exception))

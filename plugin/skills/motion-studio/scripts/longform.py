@@ -631,9 +631,59 @@ def speed_outliers(film, segs, tol=0.15, drift=0.05):
     return out
 
 
+# ── substance before voice (YouTube's monetization policy 1311392: each video needs "a distinct storyline, focus or
+# concept"; a recurring format is fine, the same situation and outcome is not). policy.json asks this at upload
+# (policycheck.py M1/M2); by then the script is voiced and cut, so `lines` asks it first, with the episode's stance:
+# one position the owner signs off, so the film argues something and crowd opinion is quoted, never written in as ours
+# (a study of faceless-channel demonetization signals, re-checked against the policy page, 2026-12-05).
+SUBSTANCE_MIN_WORDS = 8
+
+
+def substance_problems(film, sc):
+    """What script.json "substance" lacks, as lines; [] when it is complete. A Short cut from an episode ("short_of")
+    carries its episode's substance and is not asked."""
+    if sc.get("short_of"):
+        return []
+    sub = sc.get("substance")
+    if not isinstance(sub, dict):
+        return ['script.json has no "substance": {"new": "<what this episode adds that the channel\'s last three didn\'t, '
+                'one sentence>", "same_outcome": false, "stance": "<the one position this episode takes, one sentence>", '
+                '"stance_by": "<who signed the stance off>", "crowd_attributed": true} (longform.md, Substance)']
+    out = []
+    words = lambda k: len(re.findall(r"\w+", str(sub.get(k) or "")))
+    if words("new") < SUBSTANCE_MIN_WORDS:
+        out.append(f'substance "new": say in one sentence ({SUBSTANCE_MIN_WORDS} words or more) what this episode adds that the '
+                   'channel\'s last three didn\'t: its own storyline, focus or concept (policy 1311392, M1)')
+    else:
+        for other in sorted(film.parent.glob("*/script.json")):
+            if other.parent.resolve() == film.resolve():
+                continue
+            try:
+                theirs = (json.loads(other.read_text()).get("substance") or {}).get("new")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(theirs, str) and theirs.strip().lower() == str(sub["new"]).strip().lower():
+                out.append(f'substance "new" is the same sentence as {other.parent.name}\'s: say what this one adds')
+    if sub.get("same_outcome") is not False:
+        out.append('substance "same_outcome": answer false; if this is the same situation with the same outcome as an earlier '
+                   'episode with only names or numbers swapped, change the story before voicing it (a recurring format is fine; M2)')
+    if words("stance") < SUBSTANCE_MIN_WORDS:
+        out.append(f'substance "stance": the one position this episode takes, in a sentence ({SUBSTANCE_MIN_WORDS} words or more)')
+    if not str(sub.get("stance_by") or "").strip():
+        out.append('substance "stance_by": who signed the stance off (the owner, set only on his word)')
+    if sub.get("crowd_attributed") is not True:
+        out.append('substance "crowd_attributed": true once every opinion from forums, comments or surveys is quoted and '
+                   'attributed in the narration, not said as ours')
+    return out
+
+
 def cmd_lines(a):
     film = Path(a.film).resolve()
     sc = load_script(film)
+    sub = substance_problems(film, sc)
+    if sub:
+        raise SystemExit("lines stopped: say what this episode adds and where it stands before any voice reads it\n  "
+                         + "\n  ".join(sub))
     lines = spoken_lines(sc)
     blocks = homograph_blocks(sc)
     if blocks and not a.allow_homographs:
