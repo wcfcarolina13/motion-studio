@@ -11,7 +11,10 @@ shots.json is the stills route's format: {"style", "faceless"?, "sizes"?, "cast"
 (the lead, the unit model, the truck). Each prompt, edits included, describes the cast named in the shot's
 "char_in_frame" and says nobody is in the picture when that is [], so each person looks the same everywhere and nobody
 shows up uninvited; with a file-level "cast", a shot with no "char_in_frame" (an edit inherits its base shot's) stops
-the run before any call. Props are described when the shot lists them or its words name them, and in every edit. A shot's own "props" stays a list of size-sheet names. A shot's "write_on" names the
+the run before any call. Unnamed people (a laborer, a crew, an official's hands) go in the shot's "extras": ["a laborer
+in a hi-vis vest"], described in the prompt with no sheet; a shot with "char_in_frame": [], no "extras" and people
+words in its prompt (crew, worker, hands, official...) stops the run, since it would be told nobody is there;
+"extras": [] says the words were checked and nobody is meant. Props are described when the shot lists them or its words name them, and in every edit. A shot's own "props" stays a list of size-sheet names. A shot's "write_on" names the
 signs, tags, papers or screens the engine will letter (["the price tag"]): the prompt asks for each with a clean, empty
 writing area, and the panel's "screen" writes the words on at their cue (references/styles/cel.md, "Blank props"). Settings, negative prompts and seeds don't apply here; "model" is ignored.
 
@@ -255,6 +258,29 @@ def in_frame(shot, cfg):
     return None
 
 
+def extras_of(shot, cfg):
+    """The shot's "extras" (unnamed people: ["a laborer in a hi-vis vest", "an official's hands"]), or for an edit with
+    none, those of the shot it edits. [] when there are none."""
+    def norm(v):
+        return [str(e).strip().rstrip(".") for e in ([v] if isinstance(v, str) else v or []) if str(e).strip()]
+    if "extras" in (shot or {}):
+        return norm(shot.get("extras"))
+    base = (shot or {}).get("edit_from")
+    for x in cfg.get("shots") or []:
+        if base and x.get("id") == base and "extras" in x:
+            return norm(x.get("extras"))
+    return []
+
+
+# people words in a prompt: with "char_in_frame": [] and no "extras", the prompt would also say nobody is there
+PEOPLE_WORDS = re.compile(r"\b(?:man|men|woman|women|person|people|crew|crews|worker|workers|laborer|laborers|labourer|"
+                          r"labourers|official|officials|officer|officers|clerk|clerks|inspector|inspectors|drivers|customer|"
+                          r"customers|employee|employees|someone|somebody|crowd|guards|hands|fingers|boy|girl|child|"
+                          r"children|kids?)\b", re.I)    # not "hand", "guard", "staff", "owner": hand truck, owner's van
+NEGATED = re.compile(r"\b(?:no|without|nor|not any|empty of|free of|remove|removes|erase|erases|take out|takes out)\s+"
+                     r"(?:the\s+|a\s+|an\s+|any\s+)?(?:\w+\s+){0,2}?\w+", re.I)
+
+
 def cast_sentence(cfg, shot=None):
     """The job's "cast" and "props" (file level, {"name": "description"}) as one sentence for each prompt, so a person
     or a thing looks the same in every picture (Survive Year 1, 2026-11-28: 31 gap edits went out without them, and 6
@@ -275,13 +301,22 @@ def cast_sentence(cfg, shot=None):
     if not (shot or {}).get("change"):
         listed = {_name(n) for n in (shot or {}).get("props") or []}
         props = [(n, d) for n, d in props if _name(n) in listed or re.search(r"\b" + re.escape(_name(n)) + r"\b", words)]
-    parts = []
+    parts, extras = [], extras_of(shot, cfg)
+    # "extras": unnamed people (a laborer, a crew, an official's hands) described in the prompt with no sheet; without it,
+    # [] meant "nobody" and federal shots meant to show a laborer or a crew came back empty (2026-12-05)
+    ex = ("Also in this picture, and nobody else: unnamed people of no particular identity, not any named person of this "
+          "film: " + "; ".join(extras) + ".") if extras else ""
     if who == [] and items("cast"):
-        parts.append("Nobody is in this picture: no people, figures, hands or faces anywhere in it, near or far.")
+        parts.append(("No named person of this film is in this picture. " + ex) if extras else
+                     "Nobody is in this picture: no people, figures, hands or faces anywhere in it, near or far.")
     elif cast:
-        lead = "The people in this picture are" if who is not None else "Whoever of these people is in the picture is"
-        parts.append(f"{lead} exactly these, looking exactly like this, the same in every picture of this film, and nobody "
-                     "else: " + "; ".join(f"{n}: {d}" for n, d in cast) + ".")
+        lead = ("The named people in this picture are" if extras else "The people in this picture are") if who is not None \
+            else "Whoever of these people is in the picture is"
+        parts.append(f"{lead} exactly these, looking exactly like this, the same in every picture of this film"
+                     + (": " if extras else ", and nobody else: ") + "; ".join(f"{n}: {d}" for n, d in cast) + "."
+                     + (" " + ex if extras else ""))
+    elif extras:
+        parts.append(ex)
     if props:
         parts.append("Whatever of these things is in the picture looks exactly like this, the same in every picture of this "
                      "film: " + "; ".join(f"{n}: {d}" for n, d in props) + ".")
@@ -304,6 +339,12 @@ def cast_problems(shots, cfg):
             continue
         names = {_name(n) for n in who}
         words = " ".join(str(x.get(k) or "") for k in ("prompt", "change")).lower()
+        base = next((b for b in shots if b.get("id") == x.get("edit_from")), {})
+        if not who and "extras" not in x and "extras" not in base:      # "extras": [] = checked, nobody
+            m = PEOPLE_WORDS.search(NEGATED.sub(" ", words))
+            if m:
+                out.append(f'{x["id"]}: the words name "{m.group(0)}" but "char_in_frame" is [] and there are no "extras", so the '
+                           'prompt would say nobody is in it; list the unnamed people as "extras", or reword')
         for n in cast:
             if _name(n) not in names and re.search(r"\b" + re.escape(_name(n)) + r"\b", words):
                 out.append(f'{x["id"]}: the words name "{n}" but "char_in_frame" leaves them out; add them, or reword')

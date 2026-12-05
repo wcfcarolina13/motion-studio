@@ -1433,6 +1433,33 @@ class CodexEdit(unittest.TestCase):
         self.assertIn('loose: say who is in the picture', probs[0]); self.assertIn('odd: the words name "Andrew"', probs[1])
         self.assertEqual(codex_stills.cast_problems(cfg["shots"][:3], {"shots": cfg["shots"]}), [])   # no cast, no rule
 
+    def test_unnamed_extras(self):
+        # federal, 2026-12-05: shots meant to show a laborer, a crew or an official's hands came back empty, since
+        # "char_in_frame": [] told the model nobody was there (g024, g026, g028)
+        import codex_stills
+        cfg = {"cast": {"Dana": "a woman in a navy jacket"},
+               "shots": [{"id": "crew", "prompt": "A road crew pours asphalt.", "char_in_frame": [],
+                          "extras": ["a road crew of four in hi-vis vests"]},
+                         {"id": "crew2", "edit_from": "crew", "change": "the asphalt is dark and done"},
+                         {"id": "mix", "prompt": "Dana watches the crew.", "char_in_frame": ["Dana"], "extras": "a road crew"},
+                         {"id": "empty", "prompt": "An empty lot with no workers and a hand truck.", "char_in_frame": []},
+                         {"id": "gone", "edit_from": "empty", "change": "remove the crew from the lot"},
+                         {"id": "ok", "prompt": "An official's hands sign a form.", "char_in_frame": [], "extras": []}]}
+        sh = {x["id"]: x for x in cfg["shots"]}
+        crew = codex_stills.cast_sentence(cfg, sh["crew"])
+        self.assertNotIn("Nobody is in this picture", crew); self.assertIn("a road crew of four in hi-vis vests", crew)
+        self.assertIn("No named person", crew); self.assertNotIn("Dana", crew)
+        self.assertIn("a road crew of four", codex_stills.cast_sentence(cfg, sh["crew2"]))   # an edit keeps its base's
+        mix = codex_stills.cast_sentence(cfg, sh["mix"])
+        self.assertIn("Dana: a woman", mix); self.assertIn("a road crew", mix); self.assertNotIn("nobody else: Dana", mix)
+        self.assertIn("The named people", mix)
+        self.assertEqual(codex_stills.cast_problems(cfg["shots"], cfg), [])   # negated, removed, hand truck, checked []
+        bad = [{"id": "g024", "prompt": "A laborer digs a trench.", "char_in_frame": []},
+               {"id": "g028", "prompt": "An official's hands stamp the bid.", "char_in_frame": []}]
+        probs = codex_stills.cast_problems(bad, cfg)
+        self.assertEqual(len(probs), 2, probs)
+        self.assertIn('g024: the words name "laborer"', probs[0]); self.assertIn('g028: the words name "official"', probs[1])
+
     def test_vehicle_interior_needs_viewpoint_and_photo(self):
         # lawn care, 2026-11-29: a truck cab drawn with a bench seat in front of the dash
         import panelqa
