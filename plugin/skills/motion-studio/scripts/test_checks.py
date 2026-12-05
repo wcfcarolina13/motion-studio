@@ -36,6 +36,19 @@ SUBSTANCE = {"new": "The first episode about a hauler who lost money on federal 
              "stance_by": "owner", "crowd_attributed": True}
 
 
+class TextAcrossCuts(unittest.TestCase):
+    def test_a_figure_held_across_a_cut_reads_as_one(self):
+        # federal episode v3, 2026-12-05: a figure lettered on both states of a still was flagged too short on each side
+        import longform
+        row = lambda tid, seg, x=600: [tid, seg, "$4,860", 1, x, 300, 180, 60, 0, 48]
+        smp = [(round(k * 0.25, 2), [row("t1", "a")] if k < 5 else [row("t2", "b")] if k < 11 else [], None) for k in range(14)]
+        sheet = longform.text_holds(smp, 3.5, [], 0.25)
+        self.assertEqual(len(sheet), 1, sheet)
+        self.assertAlmostEqual(sheet[0]["hold"], 2.75)
+        self.assertGreaterEqual(sheet[0]["hold"], sheet[0]["need"])
+        moved = [(t, [row(r[0], r[1], 600 if r[0] == "t1" else 900) for r in rows], p) for t, rows, p in smp]
+        self.assertEqual(len(longform.text_holds(moved, 3.5, [], 0.25)), 2)      # a figure that jumps is a new reading
+
 class TechniqueMix(unittest.TestCase):
     """One technique carrying most of an episode, or the same mix as the last one, warns (2026-12-05; thresholds are guesses)."""
     def test_mix_and_previous(self):
@@ -57,6 +70,15 @@ class TechniqueMix(unittest.TestCase):
             (prev / "out" / "technique_mix.json").write_text(json.dumps({"map": 0.6, "still": 0.4}))
             line, fl = longform.technique_flags(film, segs, {"previous": "../ep1"})
             self.assertFalse(any("the same as" in x for x in fl)); self.assertIn("apart from ep1", line)
+            # federal v3, 2026-12-05: the lawn episode had no timeline.js; read its script.json and clips, one folder down
+            (prev / "out" / "technique_mix.json").unlink()
+            lawn = prev / "film"; (lawn / "narration").mkdir(parents=True)
+            (lawn / "script.json").write_text(json.dumps({"title": "l", "segments": [
+                {"id": "a", "type": "panel", "data": {"image": "x.png"}}, {"id": "b", "type": "map", "hold": 1.0}]}))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=3", str(lawn / "narration" / "a.mp3")], check=True)
+            mix, how = longform.previous_mix(prev)
+            self.assertIn("estimated", how); self.assertGreater(mix["still"], 0.7); self.assertIn("map", mix)
+            self.assertIsNone(longform.previous_mix(root / "nothing")[0])
 
 class Substance(unittest.TestCase):
     """lines refuses to hand over narration until the episode says what it adds and where it stands (policy 1311392)."""
