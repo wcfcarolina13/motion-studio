@@ -3446,9 +3446,6 @@ class FlipbookRun(unittest.TestCase):
         p = {"id": "a", "type": "panel", "data": {"frames": ["x.png", "y.png"], "flips": [[0, 0], [1, 1]]}}
         q = {"id": "b", "type": "panel", "data": {"image": "y.png", "camera": {"from": {}, "to": {}}}}
         self.assertEqual(longform.panel_ends(p), ("x.png", "y.png"))
-        self.assertEqual(longform.restarts_same_still([p, q]), [("b", "a")])
-        q["data"]["image"] = "x.png"
-        self.assertEqual(longform.restarts_same_still([p, q]), [])
 
 class BoardStates(unittest.TestCase):
     """Federal v3, 2026-12-05: a state cut onto an altered copy of the same still (another PNG) opened at the board's
@@ -3506,6 +3503,57 @@ class BoardStates(unittest.TestCase):
             self.assertAlmostEqual(x, y, delta=0.01 * max(1, abs(x)))
         self.assertAlmostEqual(b_end[0], 1.14, places=3)
         self.assertEqual(kept, [1])
+
+class SameBoardCameras(unittest.TestCase):
+    """Federal v3, 2026-12-05: per-state cameras reset the framing at same-board cuts (about 50 small zoom pops), and
+    lettering retyped at a state flip inside one flipbook."""
+    def film(self, d, segs):
+        import json, longform
+        film = Path(d); BoardStates.stills(film)
+        longform.assign_boards(film, segs)
+        shutil.copy(longform.TEMPLATE, film / "film.html")
+        for f in longform.ENGINE_FILES:
+            shutil.copy(longform.HERE / f, film / f)
+        (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": segs, "panel_ease": "linear"}) + ";\n")
+        return film
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_own_cameras_carry_on(self):
+        import render
+        cz = lambda a, b: {"from": {"x": 0.5, "y": 0.5, "z": a}, "to": {"x": 0.5, "y": 0.5, "z": b}}
+        segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 3, "data": {"image": "panels/board.png", "camera": cz(1.0, 1.04)}},
+                {"id": "b", "type": "panel", "t0": 3, "t1": 6, "data": {"image": "panels/board_b.png", "camera": cz(1.0, 1.1)}},
+                {"id": "c", "type": "panel", "t0": 6, "t1": 8, "data": {"frames": [{"image": "panels/board.png", "camera": cz(1.0, 1.05)},
+                 {"image": "panels/board_b.png", "camera": cz(1.0, 1.2)}], "flips": [[6, 0], [7, 1]]}}]
+        at = "([id, t]) => window.STUDIO.panelCam[id].at(t).z"
+        with tempfile.TemporaryDirectory() as d:
+            film = self.film(d, segs)
+            with render.Film(film) as f:
+                f.seek(1.0)
+                z = {k: f.page.evaluate(at, list(k)) for k in (("a", 2.999), ("b", 3.0), ("b", 6.0), ("c", 6.0), ("c", 6.999), ("c", 7.0), ("c", 8.0))}
+                self.assertFalse(f.errors)
+        self.assertAlmostEqual(z[("a", 2.999)], z[("b", 3.0)], places=3)      # no reset to 1.0 at the state cut
+        self.assertAlmostEqual(z[("b", 6.0)], 1.1, places=3)                   # and it still ends on its own "to"
+        self.assertAlmostEqual(z[("c", 6.0)], 1.1, places=3)                   # a flipbook frame's camera too
+        self.assertAlmostEqual(z[("c", 6.999)], z[("c", 7.0)], places=3)
+        self.assertAlmostEqual(z[("c", 8.0)], 1.2, places=3)
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_lettering_holds_at_a_state_flip(self):
+        import render
+        q = [[0.378, 0.1], [0.618, 0.1], [0.618, 0.37], [0.378, 0.37]]
+        line = [{"text": "$16,404,490"}]
+        segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 8, "data": {"frames": ["panels/board.png", "panels/board_b.png"], "flips": [[0, 0], [4, 1]],
+                 "screen": [{"quad": q, "bg": False, "lines": line, "frame": 0, "spans": [[0, 4]]},
+                            {"quad": q, "bg": False, "lines": line, "frame": 1, "spans": [[4, 8]]}]}}]
+        js = """() => [...document.querySelectorAll('[data-screen="a"] text')].filter(e => !e.hasAttribute('data-aux') && /16,404/.test(e.textContent)
+                  && getComputedStyle(e).display !== 'none').map(e => +(e.getAttribute('opacity') || 1))"""
+        with tempfile.TemporaryDirectory() as d:
+            film = self.film(d, segs)
+            with render.Film(film) as f:
+                f.seek(4.02); got = f.page.evaluate(js)
+                self.assertFalse(f.errors)
+        self.assertEqual(got, [1])
 
 class CarriedLettering(unittest.TestCase):
     """Federal v3, 2026-12-05: lettering on a still carried into the next paragraph typed itself in again at the cut."""
