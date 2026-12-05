@@ -281,6 +281,15 @@ NEGATED = re.compile(r"\b(?:no|without|nor|not any|empty of|free of|remove|remov
                      r"(?:the\s+|a\s+|an\s+|any\s+)?(?:\w+\s+){0,2}?\w+", re.I)
 
 
+def named(name, words):
+    """Whether the words name this thing, singular or plural ("commercial mower" in "two commercial mowers", "box" in
+    "boxes", "battery" in "batteries"): a plural shot missed its prop and came back with red mowers, not the cobalt one
+    (federal, 2026-12-05). Irregular plurals (knife, knives) still miss."""
+    n = re.escape(name)
+    tail = (n[:-1] + r"(?:y|ies)") if name.endswith("y") and name[-2:-1] not in "aeiou" else n + r"(?:s|es)?"
+    return bool(re.search(r"\b" + tail + r"\b", words, re.I))
+
+
 def cast_sentence(cfg, shot=None):
     """The job's "cast" and "props" (file level, {"name": "description"}) as one sentence for each prompt, so a person
     or a thing looks the same in every picture (Survive Year 1, 2026-11-28: 31 gap edits went out without them, and 6
@@ -300,7 +309,7 @@ def cast_sentence(cfg, shot=None):
     words = " ".join(str((shot or {}).get(k) or "") for k in ("prompt", "change")).lower()
     if not (shot or {}).get("change"):
         listed = {_name(n) for n in (shot or {}).get("props") or []}
-        props = [(n, d) for n, d in props if _name(n) in listed or re.search(r"\b" + re.escape(_name(n)) + r"\b", words)]
+        props = [(n, d) for n, d in props if _name(n) in listed or named(_name(n), words)]
     parts, extras = [], extras_of(shot, cfg)
     # "extras": unnamed people (a laborer, a crew, an official's hands) described in the prompt with no sheet; without it,
     # [] meant "nobody" and federal shots meant to show a laborer or a crew came back empty (2026-12-05)
