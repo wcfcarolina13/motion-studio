@@ -4007,7 +4007,8 @@ TEXT_STATE = """() => {
     if (shown < 0.6) return;      // still under its mask line or the wipe, as MEASURE_TEXT
     el.__tid = el.__tid || ++window.__tidN;
     out.push([el.__tid, seg ? seg.getAttribute('data-seg') : '', s, o >= 0.95 && shown >= 0.98 ? 1 : 0, box.x, box.y, box.width, box.height,
-              el.closest('[data-payoff]') ? 1 : 0, Math.round(parseFloat(getComputedStyle(el).fontSize))]);
+              el.closest('[data-payoff]') ? 1 : 0, Math.round(parseFloat(getComputedStyle(el).fontSize)),
+              r.left - st.left, r.top - st.top, r.width, r.height]);      // and where it is on screen (join_across_cuts)
   });
   return out;
 }"""
@@ -4118,22 +4119,50 @@ def sample_film(film, total, step, pace=True):
     return out, keys
 
 
-def join_across_cuts(runs):
-    """One run for a text that stays put across a cut. A figure lettered onto a prop in two altered states of one still,
-    or carried from one segment into the next, is drawn by a new element on each side, so it showed as two short runs
-    and each was flagged as too brief to read (federal episode v3, 2026-12-05: four false flags). A run that starts on
-    the very sample another ended, with the same string at the same place and size (within 2 px or 2%), continues it."""
-    near = lambda a, b: abs(a - b) <= max(2, 0.02 * max(abs(a), abs(b)))
-    runs = sorted(runs, key=lambda r: r[1][0][0])
+def join_across_cuts(runs, step=None):
+    """One run for a text that stays put on screen across a cut. A figure lettered onto a prop in two altered states of
+    one still, or carried from one segment into the next, is drawn by a new element on each side, so it showed as two
+    short runs and each was flagged as too brief to read (federal episode v3, 2026-12-05). A run continues another when
+    it has the same string at about the same place and size on screen (within max(8 px, a fifth of its height), size
+    within 15%), and starts between the other's first sample and one sample after its end: so a dissolve, with both
+    copies up at once or neither past half opacity for a sample, still joins. Through the overlap the viewer sees one
+    figure, so a sample counts as fully shown when either copy is, or both are up. The later copy's scene coordinates
+    are shifted and scaled onto the earlier's, so the reading test sees no jump where the two scenes' spaces differ."""
+    def scr(r):
+        return r[10:14] if len(r) >= 14 else r[4:8]
+
+    def same_place(a, b):
+        (ax, ay, aw, ah), (bx, by, bw, bh) = scr(a), scr(b)
+        tol = max(8.0, 0.2 * max(ah, bh))
+        return (a[2] == b[2] and abs(ax - bx) <= tol and abs(ay - by) <= tol
+                and abs(aw - bw) <= 0.15 * max(aw, bw) and abs(ah - bh) <= 0.15 * max(ah, bh))
+
+    gap = (step or 0) + 1e-6
     out = []
-    for seg, smp, end in runs:
-        r0 = smp[0][1]
-        prev = next((o for o in out if o[2] == smp[0][0] and o[1][-1][1][2] == r0[2] and o[1][-1][1][3] and r0[3]
-                     and all(near(o[1][-1][1][i], r0[i]) for i in (4, 5, 6, 7))), None)
-        if prev:
-            prev[1] = prev[1] + smp; prev[2] = end
-        else:
-            out.append([seg, smp, end])
+    for seg, smp, end in sorted(runs, key=lambda r: r[1][0][0]):
+        t0, r0 = smp[0]
+        prev = None
+        for o in out:
+            if not (o[1][0][0] < t0 <= o[2] + gap):
+                continue
+            last = [r for t, r in o[1] if t <= t0][-1]
+            if same_place(last, r0):
+                prev = o; break
+        if not prev:
+            out.append([seg, list(smp), end]); continue
+        last = [r for t, r in prev[1] if t <= t0][-1]
+        kx = last[6] / r0[6] if r0[6] else 1.0
+        ky = last[7] / r0[7] if r0[7] else 1.0
+        fit = lambda r: list(r[:4]) + [last[4] + (r[4] - r0[4]) * kx, last[5] + (r[5] - r0[5]) * ky, r[6] * kx, r[7] * ky] + list(r[8:])
+        mine = dict(prev[1])
+        for t, r in smp:
+            r = fit(r)
+            if t in mine:                    # both copies up (a dissolve): one figure to the viewer
+                a = mine[t]
+                mine[t] = list(a[:3]) + [1] + list(a[4:])
+            else:
+                mine[t] = r
+        prev[1] = sorted(mine.items()); prev[2] = max(prev[2], end)
     return out
 
 
@@ -4154,7 +4183,7 @@ def text_holds(samples, total, chapter_ends, step):
         for tid, r in now.items():
             live.setdefault(tid, [r[1], []])[1].append((t, r))
     runs += [v + [total] for v in live.values()]
-    runs = join_across_cuts(runs)
+    runs = join_across_cuts(runs, step)
     lines = []
     for seg, samples, t_end in runs:
         # readable stretches: fully shown, moving under 60 px/s, one string and one size throughout; the last one is the
