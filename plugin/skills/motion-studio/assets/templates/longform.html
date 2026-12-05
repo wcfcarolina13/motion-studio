@@ -1596,6 +1596,31 @@ function homography(q) {
   const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3, f = y0;
   return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + c) / w, (d * u + e * v + f) / w]; };
 }
+// the first and last still a panel shows: its image, or a flipbook's first and last flipped frames
+function panelEnds(d) {
+  if (!d) return [null, null];
+  if (!(d.frames && d.frames.length)) return [d.image || null, d.image || null];
+  const fl = d.flips && d.flips.length ? d.flips : [[0, 0]], im = k => { const f = d.frames[k]; return f && typeof f === "object" ? f.image : f || null; };
+  return [im(fl[0][1]), im(fl[fl.length - 1][1])];
+}
+// screen lines already up when the cut came: the panel before ends on the same still with a screen on the same quad,
+// up to its last moment, showing the same line. Those stay as they are instead of typing themselves in again (federal
+// v3, 2026-12-05: "model" lettered on a chalkboard retyped at a paragraph cut after 7.8 s on screen; the owner flagged
+// the same re-landing on lawn care)
+function carriedLines(sc, s) {
+  const i = SEGS.indexOf(s), p = i > 0 ? SEGS[i - 1] : null, out = new Set();
+  if (!p || p.type !== "panel" || !p.data || p.data.clip || s.data.clip || Math.abs(p.t1 - s.t0) > 0.05) return out;
+  if (!panelEnds(p.data)[1] || panelEnds(p.data)[1] !== panelEnds(s.data)[0]) return out;
+  const same = (a, b) => a.length === 4 && b.length === 4 && a.every((pt, k) => Math.abs(pt[0] - b[k][0]) < 0.004 && Math.abs(pt[1] - b[k][1]) < 0.004);
+  const txt = l => String(typeof l === "string" ? l : l.text);
+  screensOf(p.data).forEach(ps => {
+    if (!Array.isArray(ps.quad) || !same(ps.quad, sc.quad)) return;
+    const sp = Array.isArray(ps.spans) && ps.spans.length ? ps.spans : [[p.t0, p.t1]];
+    if (!sp.some(([, b]) => b >= p.t1 - 0.05)) return;
+    (ps.lines || []).forEach(l => { const at = typeof l === "object" ? cueT(l, null) : null; if (at == null || at < p.t1) out.add(txt(l)); });
+  });
+  return out;
+}
 function panelScreen(sc, g, IW, IH, s, idx = 0) {
   if (!sc || !Array.isArray(sc.quad) || sc.quad.length !== 4 || !(sc.lines || []).length) {
     if (sc) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: screen needs a quad of 4 [x, y] points and at least one line`);
@@ -1659,7 +1684,9 @@ function panelScreen(sc, g, IW, IH, s, idx = 0) {
   const spans = Array.isArray(sc.spans) && sc.spans.length ? sc.spans : [[s.t0, s.t1]];
   const spanOf = t => spans.find(([a, b]) => b > t) || spans[spans.length - 1];
   const up = t => spans.some(([a, b]) => t + 1e-4 >= a && t < b - 1e-4);
+  const kept = carriedLines(sc, s);
   const drawn = lines.map((l, i) => {
+    const carried = kept.has(String(l.text));
     const fs = fsOf(l), lhl = lhOf(l), words = String(l.text).split(/\s+/).filter(Boolean), ws = words.map(w => widthAt100(w) * fs / 100);
     const total = ws.reduce((a, b) => a + b, 0) + space * fs / 100 * (words.length - 1);
     let u = sc.align === "center" ? (SW - total) / 2 : pad;
@@ -1671,8 +1698,8 @@ function panelScreen(sc, g, IW, IH, s, idx = 0) {
       else { cnt = { k: ci, p: num(words[ci]), from: +(c.from || 0), dur: c.dur != null ? +c.dur : 0.6 };
         if (cnt.dur > 0.7) (window.STUDIO.warnings = window.STUDIO.warnings || []).push(`${s.id}: screen line "${l.text}" counts for ${cnt.dur} s; the number check wants the figure up by 0.7 s after its word`); }
     }
-    const t0w = cueT(l, spans[0][0] + 0.3 + i * 0.6), sp = spanOf(t0w), t0 = Math.max(t0w, sp[0]);   // never before its frame
-    const typ = Math.min(0.9, 0.07 * words.length + 0.12), blur = blurOf(l), sw = weightOf(l) * fs;
+    const t0w = carried ? spans[0][0] : cueT(l, spans[0][0] + 0.3 + i * 0.6), sp = spanOf(t0w), t0 = Math.max(t0w, sp[0]);   // never before its frame
+    const typ = carried ? 0 : Math.min(0.9, 0.07 * words.length + 0.12), blur = !carried && blurOf(l), sw = weightOf(l) * fs;
     const lineInk = l.ink || ink;          // per line: a loss in red, a gain in green on the same paper (owner, 2026-11-28)
     const els = words.map((w, k) => {
       const uc = u + ws[k] / 2; u += ws[k] + space * fs / 100;
@@ -1682,7 +1709,7 @@ function panelScreen(sc, g, IW, IH, s, idx = 0) {
       if (sw > 0) Object.assign(at, { stroke: lineInk, "stroke-width": sw.toFixed(2), "stroke-linejoin": "round", "paint-order": "stroke" });
       const ghost = blur ? K.text(w, Object.assign({}, at, { filter: `url(#${fidOf(lhl)})`, "data-aux": 1 }), grp) : null;
       const el = K.text(w, at, grp);
-      return { el, ghost, at: t0 + typ * k / Math.max(words.length, 1), dur: blur ? 0.15 : 0.08, cnt: cnt && cnt.k === k ? cnt : null, word: w };
+      return { el, ghost, at: carried ? t0 - 1 : t0 + typ * k / Math.max(words.length, 1), dur: blur ? 0.15 : 0.08, cnt: !carried && cnt && cnt.k === k ? cnt : null, word: w };
     });
     K.label(String(l.text), t0, sp[1], "screen");
     return els;

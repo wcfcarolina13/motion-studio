@@ -3450,6 +3450,35 @@ class FlipbookRun(unittest.TestCase):
         q["data"]["image"] = "x.png"
         self.assertEqual(longform.restarts_same_still([p, q]), [])
 
+class CarriedLettering(unittest.TestCase):
+    """Federal v3, 2026-12-05: lettering on a still carried into the next paragraph typed itself in again at the cut."""
+    def shown(self, quad_b):
+        import json, longform, render
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            Image.new("RGB", (1920, 1080), (60, 70, 60)).save(film / "panels" / "board.png")
+            qa = [[0.378, 0.1], [0.618, 0.1], [0.618, 0.37], [0.378, 0.37]]
+            scr = lambda q: {"quad": q, "bg": False, "lines": [{"text": "our model"}]}
+            segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 4, "data": {"image": "panels/board.png", "screen": scr(qa)}},
+                    {"id": "b", "type": "panel", "t0": 4, "t1": 8, "data": {"image": "panels/board.png", "screen": scr(quad_b or qa)}}]
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": segs}) + ";\n")
+            js = """() => [...document.querySelectorAll('[data-screen="b"] text')].filter(e => !e.hasAttribute('data-aux') && /model/.test(e.textContent))
+                      .map(e => getComputedStyle(e).display === 'none' ? 0 : +(e.getAttribute('opacity') || 1))"""
+            with render.Film(film) as f:
+                f.seek(4.02); got = f.page.evaluate(js)
+                self.assertFalse(f.errors)
+        return got
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_kept_not_retyped(self):
+        self.assertEqual(self.shown(None), [1])                       # already up: it stays up through the cut
+        moved = [[0.1, 0.5], [0.3, 0.5], [0.3, 0.7], [0.1, 0.7]]
+        self.assertEqual(self.shown(moved), [0])                      # lettering somewhere else still types on
+
 class PanelEase(unittest.TestCase):
     """Lawn care final, 2026-12-04: the in-out ease opened 8 shots from a standstill, under final's motion floor."""
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
