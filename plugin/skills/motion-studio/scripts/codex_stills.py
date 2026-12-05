@@ -65,7 +65,10 @@ changed inside that box and lays it over the base frame (alt_paste.py: mean RGB 
 1.2% of the width), so the rest of the drawing is the base byte for byte and a cut between states doesn't jitter. The mask
 goes to <out>/masks/ and the share taken from the edit to review.tsv; a share of 0 means the edit changed nothing visible.
 Trade-off: a change drawn fainter than the threshold is dropped, and texture drift inside the box comes along, so keep the
-box tight. Lawn care round 5 (2026-11-30).
+box tight. Lawn care round 5 (2026-11-30). The mask fades out inside the box's sides, the edit as drawn is kept at
+<out>/edits/<id>.png so a paste can be redone free, and review.tsv gets a PROBLEM when the change runs past the box (it is
+cut off) or fills most of it (it reads as a patch). Paste only small changes to what is drawn; an added object or a
+redrawn area is a whole new frame (federal v3, 2026-12-05: seams and cut-off caps, booklets, gloves).
 
 How to redraw (picture-truth.md rule 16, 2026-11-27): a shot with "photo": path and "photo_licence" restyles that real
 photo, keeping its layout and changing setting, light and style (a photo with no licence recorded stops the run). A
@@ -546,7 +549,13 @@ def paste_change(shot, dst, frame, out):
         if f.size != d.size:
             return None
         text = dict(d.text or {})
-    share = alt_paste.paste(frame, dst, dst + ".paste.png", box, masks=os.path.join(out, "masks"))
+    # the edit as drawn, before the paste, so the composite can be redone (alt_paste.py) without another Codex call
+    raw = os.path.join(out, "edits", os.path.basename(dst))
+    os.makedirs(os.path.dirname(raw), exist_ok=True)
+    import shutil
+    shutil.copy2(dst, raw)
+    rep = {}
+    share = alt_paste.paste(frame, dst, dst + ".paste.png", box, masks=os.path.join(out, "masks"), report=rep)
     im = Image.open(dst + ".paste.png"); im.load()
     info = PngInfo()
     for k, v in text.items():
@@ -557,6 +566,9 @@ def paste_change(shot, dst, frame, out):
     note = f"pasted the change onto its base: {share:.0%} of the box from the edit (mask in masks/)"
     if share == 0:
         note += "; nothing changed past the threshold, so this frame is its base: redo the edit or widen the box"
+    for p_ in rep.get("problems", []):
+        note += f"; PROBLEM: {p_}"
+    note += f". Raw edit kept at edits/{os.path.basename(dst)} (redo the paste: alt_paste.py <base> <raw edit> <out> --box ...)"
     return note
 
 
