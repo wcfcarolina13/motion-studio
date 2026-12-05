@@ -3387,7 +3387,8 @@ def assign_boards(film, segs):
     camera runs and carried lettering. A board is named by the first still of its chain; a flipbook's frame, or the next
     panel's first still, that is a state of the still before it (same_board) keeps that name. "board": "<name>" on a
     panel names it outright (two panels with the same name are one board; the inference is skipped), "board": false
-    starts a new board."""
+    starts a new board. A flipbook frame ({"image", "board"}) takes the same, so a reframe inside a flipbook can opt
+    out of carrying the camera."""
     cache, prev = {}, None
     for sg in segs:
         d = sg.get("data") or {}
@@ -3395,19 +3396,26 @@ def assign_boards(film, segs):
             prev = None; continue
         if d.get("frames"):
             flips = d.get("flips") or [[sg.get("t0", 0), 0]]
-            ims = [(lambda f: f.get("image") if isinstance(f, dict) else f)(d["frames"][k]) if k < len(d["frames"]) else None
-                   for _, k in flips]
+            fobj = [d["frames"][k] if k < len(d["frames"]) else None for _, k in flips]
+            ims = [f.get("image") if isinstance(f, dict) else f for f in fobj]
+            # a frame's own "board" (federal v3, 2026-12-05: 30 deliberate reframes inside flipbooks could not opt out)
+            fbd = [f.get("board") if isinstance(f, dict) else None for f in fobj]
         else:
-            ims = [d.get("image")]
-        if isinstance(d.get("board"), str):
+            ims, fbd = [d.get("image")], [None]
+        if not d.get("frames") or fbd[0] is None:
+            fbd[0] = d.get("board")                       # the panel's own "board" names its first picture
+        if isinstance(d.get("board"), str) and not any(isinstance(b, str) or b is False for b in fbd[1:]):
             labels = [d["board"]] * len(ims)
         else:
             labels = []
             for i, im in enumerate(ims):
-                if i and same_board(film, ims[i - 1], im, cache):
+                if isinstance(fbd[i], str):
+                    labels.append(fbd[i])
+                elif fbd[i] is False:
+                    labels.append(f"{im}@{sg.get('id')}:{i}")          # a reframe: a board of its own, even on the same file
+                elif i and same_board(film, ims[i - 1], im, cache):
                     labels.append(labels[-1])
-                elif not i and prev and d.get("board") is not False and not isinstance(prev[0], str) \
-                        and same_board(film, prev[1], im, cache):
+                elif not i and prev and not isinstance(prev[0], str) and same_board(film, prev[1], im, cache):
                     labels.append(prev[2])
                 else:
                     labels.append(im)

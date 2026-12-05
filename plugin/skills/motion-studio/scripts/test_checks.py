@@ -3539,6 +3539,29 @@ class SameBoardCameras(unittest.TestCase):
         self.assertAlmostEqual(z[("c", 8.0)], 1.2, places=3)
 
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_next_panel_takes_the_framing_on_screen(self):
+        # federal v3 after #239: s009's last frame (same file, own camera) started from the framing at its flip; s010
+        # took the authored camera and the chalkboard jumped. A frame's "board": false keeps a deliberate reframe
+        import render
+        cam = lambda x0, x1, z0, z1: {"from": {"x": x0, "y": 0.45, "z": z0}, "to": {"x": x1, "y": 0.45, "z": z1}}
+        segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 4, "data": {"camera": "slow-push", "frames": ["panels/board.png",
+                 {"image": "panels/board.png", "camera": cam(0.385, 0.615, 1.1, 1.18)}], "flips": [[0, 0], [2, 1]]}},
+                {"id": "b", "type": "panel", "t0": 4, "t1": 6, "data": {"image": "panels/board.png"}},
+                {"id": "c", "type": "panel", "t0": 6, "t1": 8, "data": {"image": "panels/yard.png", "camera": "slow-push", "frames": ["panels/yard.png",
+                 {"image": "panels/yard.png", "camera": cam(0.5, 0.5, 2.0, 2.1), "board": False}], "flips": [[6, 0], [7, 1]]}}]
+        at = "([id, t]) => { const q = window.STUDIO.panelCam[id].at(t); return [q.z, q.cx, q.cy]; }"
+        with tempfile.TemporaryDirectory() as d:
+            film = self.film(d, segs)
+            with render.Film(film) as f:
+                f.seek(1.0)
+                q = {k: f.page.evaluate(at, list(k)) for k in (("a", 3.999), ("b", 4.0), ("b", 6.0), ("c", 7.0))}
+                self.assertFalse(f.errors)
+        for x, y in zip(q[("a", 3.999)], q[("b", 4.0)]):
+            self.assertAlmostEqual(x, y, delta=0.01 * max(1, abs(x)))       # the framing on screen carries on
+        self.assertAlmostEqual(q[("b", 6.0)][0], 1.18, places=3)            # to the frame camera's own "to" at the run's end
+        self.assertAlmostEqual(q[("c", 7.0)][0], 2.0, places=3)             # "board": false on a frame: its own "from"
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_lettering_holds_at_a_state_flip(self):
         import render
         q = [[0.378, 0.1], [0.618, 0.1], [0.618, 0.37], [0.378, 0.37]]
