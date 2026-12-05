@@ -1444,12 +1444,9 @@ def cmd_timeline(a):
         print("WARN", w)
     # adjacent panels on one still play as one camera move; a camera object on the later one restarts it, a cut back to
     # the same picture (owner's note, 2026-11-27)
-    for p_, q_ in zip(segs, segs[1:]):
-        dp, dq = p_.get("data") or {}, q_.get("data") or {}
-        if p_["type"] == q_["type"] == "panel" and dp.get("image") and dp.get("image") == dq.get("image") \
-                and not dp.get("clip") and not dq.get("clip") and isinstance(dq.get("camera"), dict):
-            print("WARN", f"{q_['id']}: same still as {p_['id']} with its own camera: it cuts back to the same picture. "
-                          f"Drop its camera to carry {p_['id']}'s move on, or use another still")
+    for q_id, p_id in restarts_same_still(segs):
+        print("WARN", f"{q_id}: same still as {p_id}'s last picture with its own camera: it cuts back to the same picture. "
+                      f"Drop its camera to carry {p_id}'s move on, or use another still")
     drift, drift_warn = engine_drift(film, segs)
     problems += drift
     for w in drift_warn:
@@ -3356,6 +3353,32 @@ def screen_spans(seg, cues):
     return out
 
 
+def panel_ends(seg):
+    """(first, last) still a panel shows: its image, or a flipbook's first and last flipped frames (film.html joins a
+    run of panels on these)."""
+    d = seg.get("data") or {}
+    if not d.get("frames"):
+        return d.get("image"), d.get("image")
+    flips = d.get("flips") or [[seg.get("t0", 0), 0]]
+    img = lambda k: (lambda f: f.get("image") if isinstance(f, dict) else f)(d["frames"][k]) if k < len(d["frames"]) else None
+    return img(flips[0][1]), img(flips[-1][1])
+
+
+def restarts_same_still(segs):
+    """[(id, previous id)] for each panel that opens on the still the panel before it ended on, but starts a camera
+    move of its own (a camera object, or its first flipbook frame's): a cut back to the same picture."""
+    out = []
+    for p_, q_ in zip(segs, segs[1:]):
+        dp, dq = p_.get("data") or {}, q_.get("data") or {}
+        if p_["type"] != "panel" or q_["type"] != "panel" or dp.get("clip") or dq.get("clip"):
+            continue
+        tail, head = panel_ends(p_)[1], panel_ends(q_)[0]
+        f0 = (dq.get("frames") or [None])[((dq.get("flips") or [[0, 0]])[0][1])] if dq.get("frames") else None
+        if tail and tail == head and (isinstance(dq.get("camera"), dict) or (isinstance(f0, dict) and f0.get("camera"))):
+            out.append((q_["id"], p_["id"]))
+    return out
+
+
 def panel_flips(seg, fps=FPS):
     """A flipbook panel's schedule, [[t, frame index], ...] in absolute seconds, every t on a whole video frame. With
     any "at" cue on a frame, every frame after the first needs one and shows from its word (hold-on-cue). Otherwise the
@@ -4008,7 +4031,8 @@ TEXT_STATE = """() => {
     el.__tid = el.__tid || ++window.__tidN;
     out.push([el.__tid, seg ? seg.getAttribute('data-seg') : '', s, o >= 0.95 && shown >= 0.98 ? 1 : 0, box.x, box.y, box.width, box.height,
               el.closest('[data-payoff]') ? 1 : 0, Math.round(parseFloat(getComputedStyle(el).fontSize)),
-              r.left - st.left, r.top - st.top, r.width, r.height]);      // and where it is on screen (join_across_cuts)
+              r.left - st.left, r.top - st.top, r.width, r.height,       // and where it is on screen (join_across_cuts)
+              el.getAttribute('data-carry') || '']);                      // one figure drawn by several elements in turn
   });
   return out;
 }"""
@@ -4127,7 +4151,17 @@ def join_across_cuts(runs, step=None):
     within 15%), and starts between the other's first sample and one sample after its end: so a dissolve, with both
     copies up at once or neither past half opacity for a sample, still joins. Through the overlap the viewer sees one
     figure, so a sample counts as fully shown when either copy is, or both are up. The later copy's scene coordinates
-    are shifted and scaled onto the earlier's, so the reading test sees no jump where the two scenes' spaces differ."""
+    are shifted and scaled onto the earlier's, so the reading test sees no jump where the two scenes' spaces differ.
+
+    A figure the film itself hands from one element to another (data-carry: the counter's hero, big at the centre, flies
+    into the corner card and the card takes over the same string) joins by that key instead of by place, when the later
+    copy starts within half a second of the earlier's end (federal v3, 2026-12-05: "$7,800" was read as a new figure
+    when it landed, 0.1 s short before a chapter cut). The key names the figure ("counter $7,800"), so the card's number
+    counting on to the next value is a new run. Such a run is returned with a fourth item, True, and text_holds reads it
+    from when its final string first settles, through the flight."""
+    def carry(r):
+        return r[14] if len(r) >= 15 else ""
+
     def scr(r):
         return r[10:14] if len(r) >= 14 else r[4:8]
 
@@ -4142,6 +4176,15 @@ def join_across_cuts(runs, step=None):
     for seg, smp, end in sorted(runs, key=lambda r: r[1][0][0]):
         t0, r0 = smp[0]
         prev = None
+        if carry(r0):
+            for o in out:
+                last = o[1][-1][1]
+                if carry(last) == carry(r0) and o[1][0][0] < t0 <= o[2] + max(gap, 0.5):
+                    prev = o; break
+            if prev:
+                prev[1] = sorted(dict(prev[1] + list(smp)).items()); prev[2] = max(prev[2], end)
+                prev[3:] = [True]
+                continue
         for o in out:
             if not (o[1][0][0] < t0 <= o[2] + gap):
                 continue
@@ -4176,7 +4219,7 @@ def text_holds(samples, total, chapter_ends, step):
     data-payoff (or its segment has "payoff": true) or still up on the last frame before a chapter cut."""
     runs, live = [], {}
     for t, rows, _ in samples:
-        now = {r[0]: r for r in rows}
+        now = {(r[0], r[14] if len(r) >= 15 else ""): r for r in rows}      # an element showing another figure is a new run
         for tid in list(live):
             if tid not in now:
                 runs.append(live.pop(tid) + [t])
@@ -4185,7 +4228,19 @@ def text_holds(samples, total, chapter_ends, step):
     runs += [v + [total] for v in live.values()]
     runs = join_across_cuts(runs, step)
     lines = []
-    for seg, samples, t_end in runs:
+    for seg, samples, t_end, *carried in runs:
+        if carried:
+            # a figure handed between elements (data-carry): read from the first sample after which it keeps its final
+            # string, fully shown; its flight into place still shows the same figure
+            fin, i0 = samples[-1][1][2], len(samples) - 1
+            while i0 > 0 and samples[i0 - 1][1][2] == fin:
+                i0 -= 1
+            while i0 < len(samples) - 1 and not samples[i0][1][3]:
+                i0 += 1
+            r = samples[-1][1]
+            lines.append({"seg": seg, "text": fin, "t": samples[i0][0], "end": t_end, "x": r[4], "w": r[6], "y": r[5], "h": r[7],
+                          "size": r[9], "payoff": bool(r[8]), "first": samples[0][0], "lines": [fin]})
+            continue
         # readable stretches: fully shown, moving under 60 px/s, one string and one size throughout; the last one is the
         # text's final state, held from its first sample until the sample after its last
         stretch, last = None, None

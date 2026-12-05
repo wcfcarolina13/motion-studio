@@ -70,6 +70,30 @@ class TextAcrossCuts(unittest.TestCase):
         gapped = [(t, [r for r in rows if not (5 <= round(t / 0.25) <= 5)], p) for t, rows, p in smp]
         self.assertEqual(len(longform.text_holds(gapped, 4.0, [], 0.25)), 1)
 
+    def test_a_carried_figure(self):
+        # a figure the film hands from one element to another (data-carry): one reading from its settle, through the flight
+        import longform
+        def row(tid, s_, x, y, w, full=1):
+            return [tid, "", s_, full, x, y, w, w / 3, 0, 48, x, y, w, w / 3, "counter $7,800"]
+        smp = []
+        for k in range(30):
+            t, rows = round(k * 0.1, 2), []
+            if k < 4:
+                rows.append(row("h", f"${1000 + k * 1700:,}", 700, 400, 500))      # counting at the centre
+            elif k < 14:
+                rows.append(row("h", "$7,800", 700, 400, 500))                   # holds
+            elif k < 19:
+                rows.append(row("h", "$7,800", 700 + (k - 13) * 200, 400 - (k - 13) * 70, 500 - (k - 13) * 60))   # flies
+            else:
+                rows.append(row("c", "$7,800", 1650, 60, 180))                   # the corner card takes over
+            smp.append((t, rows, None))
+        sheet = longform.text_holds(smp, 3.0, [], 0.1)
+        self.assertEqual([b["text"] for b in sheet], ["$7,800"], sheet)
+        self.assertAlmostEqual(sheet[0]["t"], 0.4)
+        self.assertAlmostEqual(sheet[0]["hold"], 2.6)
+        uncarried = [(t, [r[:14] for r in rows], p) for t, rows, p in smp]
+        self.assertGreater(len(longform.text_holds(uncarried, 3.0, [], 0.1)), 1)
+
 class TechniqueMix(unittest.TestCase):
     """One technique carrying most of an episode, or the same mix as the last one, warns (2026-12-05; thresholds are guesses)."""
     def test_mix_and_previous(self):
@@ -1810,7 +1834,7 @@ class HudDelta(unittest.TestCase):
         self.assertEqual(got[1.0][0], 0)                                    # no chip on the first value
         self.assertGreater(got[3.6][0], 0.99)                               # popped in as the count starts
         self.assertEqual(got[3.6][2:], ["+$1,073", "THIS MONTH"])
-        self.assertEqual(got[3.6][1].lower(), "#2e7d32")                    # POS green for a rise
+        self.assertEqual(got[3.6][1].lower(), "#276e2c")                    # POS green for a rise (5.4:1 on the paper)
         self.assertGreater(got[5.0][0], 0.99)                               # held about 2 s
         self.assertEqual(got[5.8][0], 0)                                    # then gone
         self.assertEqual(got[7.6][0], 0)                                    # "delta": false on a reset
@@ -2328,6 +2352,26 @@ class CounterHero(unittest.TestCase):
         out, _, _ = self.where(segs)
         (x, y, w), = out[4.5]
         self.assertTrue(x > 1500 and y < 200, out[4.5])  # "hero": false keeps it in the corner
+
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_hero_and_card_read_as_one(self):
+        # federal v3, 2026-12-05: "$7,800" read as a new figure when the hero landed in the card, 0.1 s short of 3 s before
+        # a chapter cut. The hero's number and the card's are one reading, from when the count settles at the centre
+        import json, longform
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d)
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 11, "segments": self.SEGS, "chapters": [{"title": "One", "t0": 0, "t1": 11}]}) + ";\n")
+            samples, _ = longform.sample_film(film, 11, 0.1, pace=False)
+        sheet = longform.text_holds(samples, 11, [8.0], 0.1)
+        fig = [b for b in sheet if b["text"] == "$2,073"]
+        chip = [b for b in sheet if b["text"] == "+$1,073"]
+        self.assertEqual(len(fig), 1, fig)
+        self.assertEqual(len(chip), 1, chip)
+        self.assertLess(fig[0]["t"], 4.5)                       # from the hero's settle, not the landing (about 5.7 s)
+        self.assertGreaterEqual(fig[0]["hold"], 3.0)
 
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hero_clears_callouts_and_signs(self):
@@ -3360,6 +3404,51 @@ class SameStillRun(unittest.TestCase):
         self.assertAlmostEqual(b_end[0], 1.14, places=3)                         # the push ends at the run's end
         self.assertAlmostEqual(c_start[0], 1.0, places=3)                        # a new still starts its own move
 
+
+class FlipbookRun(unittest.TestCase):
+    """Federal v3, 2026-12-05: a continue-join panel on a flipbook's last still started from its own default framing
+    instead of carrying the flipbook's move, so the picture jumped at the cut."""
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
+    def test_carries_on(self):
+        import json, longform, render
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            film = Path(d); (film / "panels").mkdir()
+            for n, c in (("board1", (120, 140, 160)), ("board2", (160, 140, 120)), ("lot", (90, 90, 90))):
+                Image.new("RGB", (1920, 1080), c).save(film / "panels" / f"{n}.png")
+            fc = {"from": {"x": 0.615, "y": 0.45, "z": 1.1}, "to": {"x": 0.615, "y": 0.45, "z": 1.18}}
+            segs = [{"id": "a", "type": "panel", "t0": 0, "t1": 4, "data": {"frames": ["panels/board1.png",
+                     {"image": "panels/board2.png", "camera": fc}], "flips": [[0, 0], [2, 1]], "camera": "slow-push"}},
+                    {"id": "b", "type": "panel", "t0": 4, "t1": 6, "data": {"image": "panels/board2.png"}},
+                    {"id": "c", "type": "panel", "t0": 6, "t1": 8, "data": {"frames": ["panels/lot.png", "panels/board1.png"],
+                     "flips": [[6, 0], [7, 1]], "camera": "slow-push"}},
+                    {"id": "e", "type": "panel", "t0": 8, "t1": 10, "data": {"image": "panels/board1.png"}}]
+            shutil.copy(longform.TEMPLATE, film / "film.html")
+            for f in longform.ENGINE_FILES:
+                shutil.copy(longform.HERE / f, film / f)
+            (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 10, "segments": segs, "panel_ease": "linear"}) + ";\n")
+            at = "([id, t]) => { const q = window.STUDIO.panelCam[id].at(t); return [q.z, q.cx, q.cy]; }"
+            with render.Film(film) as f:
+                f.seek(1.0)
+                q = {k: f.page.evaluate(at, k) for k in (["a", 3.99], ["b", 4.0], ["b", 6.0], ["c", 7.99], ["e", 8.0], ["e", 10.0])
+                     for k in [tuple(k)]}
+                self.assertFalse(f.errors)
+        for x, y in zip(q[("a", 3.99)], q[("b", 4.0)]):
+            self.assertAlmostEqual(x, y, delta=0.01 * max(1, abs(x)))       # the frame's camera carries on across the cut
+        self.assertAlmostEqual(q[("a", 3.99)][0], 1.1 + 0.08 * 0.5, delta=0.01)   # halfway: the move spans both segments
+        self.assertAlmostEqual(q[("b", 6.0)][0], 1.18, places=3)             # and ends at the run's end
+        for x, y in zip(q[("c", 7.99)], q[("e", 8.0)]):
+            self.assertAlmostEqual(x, y, delta=0.01 * max(1, abs(x)))       # no frame camera: the flipbook's own move goes on
+        self.assertAlmostEqual(q[("e", 10.0)][0], 1.14, places=3)
+
+    def test_timeline_warns(self):
+        import longform
+        p = {"id": "a", "type": "panel", "data": {"frames": ["x.png", "y.png"], "flips": [[0, 0], [1, 1]]}}
+        q = {"id": "b", "type": "panel", "data": {"image": "y.png", "camera": {"from": {}, "to": {}}}}
+        self.assertEqual(longform.panel_ends(p), ("x.png", "y.png"))
+        self.assertEqual(longform.restarts_same_still([p, q]), [("b", "a")])
+        q["data"]["image"] = "x.png"
+        self.assertEqual(longform.restarts_same_still([p, q]), [])
 
 class PanelEase(unittest.TestCase):
     """Lawn care final, 2026-12-04: the in-out ease opened 8 shots from a standstill, under final's motion floor."""
