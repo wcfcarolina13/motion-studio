@@ -109,3 +109,8 @@ The other rules are judgement and stay with the writer and the creative-director
 ## When something breaks
 
 `references/review.md` lists every trap hit so far (shell globbing, literal characters, clipped descenders, captions too wide, a preview that won't launch from an unattended session, and more). Check it before debugging from scratch.
+
+## Related studio skills
+- `ambient-tv-studio`: 3D/2.5D Blender ambient TV worlds
+- `ambient-soundbar-audio`: soundbar-safe CC0 mastering & QA
+- `creative-council`: parallel multi-chair pre-render review
