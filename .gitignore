@@ -13,3 +13,6 @@ out/
 client_secret*.json
 token.json
 token-*.json
+
+# talking-head: compiled from matte.swift on first use
+/tools/talking-head/matte
