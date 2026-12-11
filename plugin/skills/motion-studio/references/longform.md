@@ -57,6 +57,16 @@ For 5–20 minute 16:9 explainers (YouTube). The narration is the clock: each se
 
 **Substance** (enforced by `lines`; SKILL.md has the rule): `"substance": {"new": "…", "same_outcome": false, "stance": "…", "stance_by": "…", "crowd_attributed": true}`. `"new"` and `"stance"` need 8 words or more, `"new"` may not repeat another film's beside this one, and `"stance_by"` is written only on the owner's word. Copy `"new"` into the package's policy.json M1 at upload. Trade-offs: the engine checks that the answers exist and that `"new"` isn't copied word for word; whether they are true is the writer's and the owner's call. A film voiced before 2026-12-05 needs the block before `lines` runs again.
 
+**Story roles: the mystery structure (owner, 2026-11-20).** A long-form explainer is told as an investigation: the "murder" first, then clues, suspects ruled out, the trail, and an answer. Each segment may carry `"role"`: `hook`, `clue`, `suspect`, `trail` or `answer`. Research and sources: the owner's vault note *Research - Johnny Harris Mystery Formula and Storytelling Hooks* (Loewenstein's information-gap account of curiosity, 1994).
+- **Hook.** The film opens on the crime before any context, in one of three shapes: something nobody can explain, something strange the narrator noticed, or a weird situation. It is a real, sourced story, paid off by the answer.
+- **Clue.** Show the real page, document or object first (it holds about 1 s), then the line explains it. The picture raises the question; the narration answers it.
+- **Suspect.** Two or three per film: explanations viewers really hold (from comments, coverage or the seed post), each ruled out with a receipt. A rule-out is a claim and goes through claims.json and the claim audit. No strawmen. The narration states the test ("Wendy's uses the same machine, and its machines work"), never a self-asked question ("But is it X? No.").
+- **Trail.** Only what we actually did: the documents and data, in the order they lead to the answer. Never an invented interview, visit or first-person scene.
+- **Answer.** It carries the caveat a specialist's rebuttal would raise, in the line or the description. Before voicing, the claim audit asks: what would a response video say we got wrong? The formula's known failure is an oversimplified answer that invites rebuttals.
+- **Length is not a cost here.** Clue holds, suspects and the trail go in without trimming for runtime (owner, 2026-11-20). Shorts keep their own limits; a Short takes at most one suspect line (growth.md).
+
+Trade-offs: suspects add claims to source, and the trail is less vivid than location footage, but it is the only honest version for a faceless channel. `role` is a planning field for now; `check` does not yet read it (follow-up: flag a film with no hook, fewer than two suspects, or a suspect without a claim).
+
 ## Scene types
 
 Text-led (use sparingly; `check` flags a film that is more than 40% these): `title`, `chapter`, `statement`, `quote`, `list`.
