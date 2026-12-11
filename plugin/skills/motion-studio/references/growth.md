@@ -122,6 +122,8 @@ A title that misses one of Big, Easy or New is weaker; it isn't banned. Use BENS
 
 All five are below the stayed bar, so the hook is the first lever, not the title.
 
+**Feed batches, not slow climbs (2026-11-18/19).** Every Shoestring Short that "took off" got one Shorts-feed test batch and then went flat: dog poop and trash bin on day 1, porta-potty in its first 80 minutes, roadkill in one 3-hour batch that began 12 minutes after a retitle (about 1,190 views at 51% engaged, then about 80 views in the next 26 h), Christmas lights with 551 views in its first 15 minutes. A retitle test on golf (flat at 86 views at 24 h; all 22 languages retitled 2026-11-18 22:36Z) brought 2 views in the next 17 h, so a metadata change alone does not re-queue a flat Short; roadkill's batch was most likely a second test that happened to follow its retitle [J, one case each]. Studio keeps minute-level views only for a video's first 24 h; read them inside that window. Data: `research/shorts-business-trial/analytics/`.
+
 ### The Koerner Office, as a comparison (pulled 2026-11-16)
 
 Data: 153k subscribers, last 150 Shorts, saved in `research/shorts-business-trial/koerner-shorts-titles.tsv`.
