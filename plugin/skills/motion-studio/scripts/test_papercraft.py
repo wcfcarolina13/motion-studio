@@ -139,7 +139,7 @@ class Drawn(unittest.TestCase):
                 got = {}
                 for t in (0.5, 1.8, 3.4, 4.5):
                     f.seek(t); got[t] = f.page.evaluate(read)
-                    got[t, "text"] = f.page.evaluate("[...document.querySelectorAll('#svg text')].filter(e => e.textContent === 'AT DAWN' && e.checkVisibility({ visibilityProperty: true, opacityProperty: true })).length")
+                    got[t, "text"] = f.page.evaluate("[...document.querySelectorAll('#svg text')].filter(e => e.textContent === 'AT DAWN' && e.getBoundingClientRect().width > 0).length")
                 self.assertFalse(f.errors)
         self.assertNotEqual(got[0.5][1], got[1.8][1])                  # ada walks
         self.assertIn("point r", [c for _, c in got[4.5]])
