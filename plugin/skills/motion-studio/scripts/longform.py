@@ -453,6 +453,7 @@ def cmd_init(a):
     for src, dst in [(TEMPLATE, film / "film.html")] + [(HERE / f, film / f) for f in ENGINE_FILES]:
         with atomic(dst) as tmp:               # the dashboard may be serving the old copy
             shutil.copy(src, tmp)
+    copy_papercraft(film)
     # defaults a film made from today on gets, where an older film keeps the old behaviour so its re-renders don't change.
     # script.json overrides each ("anticipate": false)
     eng = film / "engine.json"
@@ -805,7 +806,23 @@ def cmd_panels(a):
         print(f"{len(warned)} panel prompts have lint warnings; run `longform.py lint {a.film}`")
 
 
-ENGINE_FILES = ("kit.js", "house.js", "figure.js", "closeup.js", "mapscene.js", "three.min.js", "set3d.js")
+ENGINE_FILES = ("kit.js", "house.js", "figure.js", "closeup.js", "mapscene.js", "three.min.js", "set3d.js", "papercraft.js")
+PAPERCRAFT = HERE / "papercraft"                       # the papercraft look's library, a folder of modules (its SOURCE.md)
+
+
+def papercraft_files():
+    return sorted(p.relative_to(HERE).as_posix() for p in PAPERCRAFT.rglob("*") if p.is_file() and not p.name.startswith("."))
+
+
+def copy_papercraft(film):
+    """The papercraft library into a film's folder, its licences with it. A file that is already the same is left alone."""
+    for name in papercraft_files():
+        src, dst = HERE / name, film / name
+        if dst.exists() and dst.read_bytes() == src.read_bytes():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with atomic(dst) as tmp:
+            shutil.copy(src, tmp)
 
 
 def engine_drift(film, segs):
@@ -822,15 +839,17 @@ def engine_drift(film, segs):
         known.add("map")
     if "B.set3d = " in html and all((film / f).exists() for f in ("set3d.js", "three.min.js")):
         known.add("set3d")
+    if "B.papercraft = " in html and all((film / f).exists() for f in ("papercraft.js", "set3d.js", *papercraft_files())):
+        known.add("papercraft")
     probs = [f'{sg["id"]}: scene type "{sg["type"]}" is not in this film\'s film.html (it would draw as "undefined"); '
              f'run `longform.py init {film}` to refresh the engine files (script.json is kept)'
              for sg in segs if sg["type"] not in known]
-    if "geometricPrecision" not in html and any(sg.get("type") in ("panel", "map", "set3d") for sg in segs):
+    if "geometricPrecision" not in html and any(sg.get("type") in ("panel", "map", "set3d", "papercraft") for sg in segs):
         # lettering that rides a camera re-snaps to pixels each frame without it, and wiggles (owner's "flickering",
         # federal film, 2026-12-05)
         probs.append(f"film.html draws text with pixel hinting, so lettering on a moving camera wiggles; run `longform.py init "
                      f"{film}` to refresh the engine files (script.json is kept)")
-    stale = [n for n, src in [("film.html", TEMPLATE)] + [(f, HERE / f) for f in ENGINE_FILES]
+    stale = [n for n, src in [("film.html", TEMPLATE)] + [(f, HERE / f) for f in (*ENGINE_FILES, *papercraft_files())]
              if (film / n).exists() and (film / n).read_bytes() != src.read_bytes()]
     warns = [f"engine files differ from the engine's: {', '.join(stale)}; run `longform.py init {film}` to refresh them "
              f"(keep a copy first if you edited one by hand)"] if stale else []
@@ -1434,6 +1453,8 @@ def cmd_timeline(a):
         tl["sizes"] = sc["sizes"]
     if sc.get("set3d"):                                 # the 2.5D pack's film-wide settings (palette), references/set3d.md
         tl["set3d"] = sc["set3d"]
+    if sc.get("papercraft"):                            # the paper look's film-wide settings (grain, lens), references/papercraft.md
+        tl["papercraft"] = sc["papercraft"]
     for sg in segs:
         if sg.get("type") == "set3d":
             for src in set3d_glbs(sg.get("data")):
@@ -1521,6 +1542,7 @@ def cmd_short(a):
     shutil.copy(TEMPLATE, dest / "film.html")
     for f in ENGINE_FILES:
         shutil.copy(HERE / f, dest / f)
+    copy_papercraft(dest)
     if (film / "engine.json").exists():     # the Short moves like its long-form film
         shutil.copy2(film / "engine.json", dest / "engine.json")
     keep = {x["id"] for x in segs}
@@ -1549,7 +1571,7 @@ def cmd_short(a):
                 if src.exists():
                     (dest / src.relative_to(film)).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dest / src.relative_to(film))
-    out = {k: sc[k] for k in ("palette", "theme", "grade", "moods", "ui_sounds", "type_scale", "voice", "voices", "say", "set3d", "style", "paper_grain", "finish", "caption_style") if k in sc}
+    out = {k: sc[k] for k in ("palette", "theme", "grade", "moods", "ui_sounds", "type_scale", "voice", "voices", "say", "set3d", "papercraft", "style", "paper_grain", "finish", "caption_style") if k in sc}
     out.update(title=a.title or sc["title"], format="9x16", captions=True,
                short_of={"film": os.path.relpath(film, dest), "from": a.first, "to": a.last}, segments=segs)
     (dest / "script.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
@@ -2328,12 +2350,15 @@ def page_gate(film, what):
     return lines
 
 
+WEBGL = ("set3d", "papercraft")                        # scene types drawn with three.js
+
+
 def render_workers(tl, platform):
-    """Render workers when --workers isn't given: 4, but 1 for a film with set3d scenes on a machine whose Chrome draws
+    """Render workers when --workers isn't given: 4, but 1 for a film with set3d or papercraft scenes on a machine whose Chrome draws
     WebGL on the GPU (a Mac). On an M2 Pro a set3d film took 0.16 s a frame with one worker and about 11x longer in
     wall time with four, the pages fighting over the GPU (2026-11-25). Linux (the cloud's software WebGL, on the CPU)
     keeps 4."""
-    has3d = any(sg.get("type") == "set3d" for sg in tl.get("segments", []))
+    has3d = any(sg.get("type") in WEBGL for sg in tl.get("segments", []))
     return 1 if has3d and platform == "darwin" else 4
 
 
@@ -2366,12 +2391,12 @@ def _render(a, film, st):
         print(f"render: --skip-gate: {why}; rendering anyway", flush=True)
         st.note(f"gate skipped: {why}")
     page_gate(film, "render")
-    has3d = any(sg.get("type") == "set3d" for sg in tl["segments"])
+    has3d = any(sg.get("type") in WEBGL for sg in tl["segments"])
     if tl.get("format") == "9x16" or has3d:   # a Short is a new layout, and a 3D set's camera can frame anything: look at a contact sheet before spending a render
         made = (film / "timeline.js").stat().st_mtime
         sheets = [p for p in (film / "review").glob("stills-*.png") if p.stat().st_mtime >= made]
         if not sheets:
-            raise SystemExit(f"render stopped: a {'9:16 film' if not has3d else 'film with set3d scenes'} needs its own contact "
+            raise SystemExit(f"render stopped: a {'9:16 film' if not has3d else 'film with set3d or papercraft scenes'} needs its own contact "
                              "sheet first. Run `stills` (set3d: `stills --every 1`) and look at review/stills-segments.png (or "
                              "stills-every.png); it must be newer than timeline.js")
     sc = load_script(film)
@@ -4557,12 +4582,12 @@ PACE_MERGE = 0.5    # new things starting within 0.5 s of the last counted one r
 
 
 def shot_starts(segs):
-    """Where each shot starts: every segment, plus each camera key inside a set3d segment (a new framing of the set is a
+    """Where each shot starts: every segment, plus each camera key inside a set3d or papercraft segment (a new framing of the set is a
     new shot, as a cut between panels is)."""
     out = []
     for s in segs:
         out.append(s["t0"])
-        if s.get("type") == "set3d":
+        if s.get("type") in WEBGL:
             out += [k["t"] for k in (s.get("data") or {}).get("camera", []) if isinstance(k.get("t"), (int, float)) and s["t0"] < k["t"] < s["t1"]]
     return sorted(out)
 
