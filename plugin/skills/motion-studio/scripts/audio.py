@@ -136,13 +136,16 @@ def licence_ok(name):
     return bool(name.strip()) and not any(w in BANNED_LICENCE for w in words)
 
 
-def import_sfx(src, roles=0):
+def import_sfx(src, roles=0, lumina_dir=None):
     """Add a staged folder of sound effects to the library: src/manifest.json lists each clip (kind, file, source,
     upstream, title, creator, licence, licence_url, source_page, duration_s, attribution); src/ranking.json (optional,
     from earshot) adds each clip's score. Clips are copied to <library>/sfx/<source>/<kind>/ and catalogued with
     "candidates": [<kind>, ...], so mix doesn't use them until they carry "role": <kind>. A file staged under two kinds
     is one entry with both kinds. roles=N gives the role to earshot's
-    top N per kind straight away (a provisional pick, to be confirmed by ear). Returns (added, refused)."""
+    top N per kind straight away (a provisional pick, to be confirmed by ear). A clip from Lumina also keeps its recipe, each
+    recording's source and licence, and whether the recipe is recordings only, read from the copy of Lumina at lumina_dir
+    (lumina.py); one that isn't gets no role here. Returns (added, refused)."""
+    import lumina
     src = Path(src).expanduser()
     lib, cat = library_dir(), catalog()
     manifest = json.loads((src / "manifest.json").read_text())
@@ -174,12 +177,14 @@ def import_sfx(src, roles=0):
                       "upstream": m.get("upstream") or "", "duration_s": m.get("duration_s")})
         if m.get("attribution"):
             entry["attribution"] = m["attribution"]
+        if lumina.is_lumina(m):
+            entry["lumina"] = lumina.inspect(m, lumina_dir)
         sc = scores.get(m["file"])
         if sc:
             entry.setdefault("earshot_by_kind", {})[m["kind"]] = {"query": rank["kinds"].get(m["kind"], {}).get("query"), "z": sc.get("z"), "cosine": sc.get("cosine"),
                                 "verdict": sc.get("verdict"), "sounds_most_like": sc.get("sounds_most_like"),
                                 "rank": top.get(m["file"]), "tool": rank.get("tool"), "commit": rank.get("earshot_commit")}
-        if roles and top.get(m["file"], 99) < roles:
+        if roles and top.get(m["file"], 99) < roles and not lumina.warning(key, entry):
             entry["role"] = m["kind"]
         cat["sfx"][key] = entry
         added.append(key)

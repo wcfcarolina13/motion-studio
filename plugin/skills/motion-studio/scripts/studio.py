@@ -298,8 +298,8 @@ def cmd_library(a):
 
 
 def cmd_import_sfx(a):
-    import audio
-    added, refused = audio.import_sfx(a.dir, roles=a.roles)
+    import audio, lumina
+    added, refused = audio.import_sfx(a.dir, roles=a.roles, lumina_dir=a.lumina or config().get("lumina"))
     cat = audio.catalog()["sfx"]
     print(f"imported {len(added)} clips into {audio.library_dir()}")
     added = list(dict.fromkeys(added))
@@ -309,6 +309,9 @@ def cmd_import_sfx(a):
         print(f"  {kind}: {len(group)} candidates" + (f", role given to {', '.join(picks)}" if picks else ""))
     for f, lic in refused:
         print(f"  refused {f}: {lic} (only commercial-use licences without NC, ND or SA)")
+    for k in added:
+        if lumina.warning(k, cat[k]):
+            print(f"  WARN {lumina.warning(k, cat[k])}")
 
 
 def cmd_role(a):
@@ -316,6 +319,9 @@ def cmd_role(a):
     if not a.clear and not a.kind:
         raise SystemExit("give a kind, or --clear")
     audio.set_role(a.id, None if a.clear else a.kind)
+    warn = None if a.clear else lumina.warning(a.id, audio.catalog()["sfx"][a.id])
+    if warn:
+        print(f"  WARN {warn}")
     print(f"{a.id}: " + ("role cleared" if a.clear else f"role {a.kind}"))
 
 
@@ -407,7 +413,9 @@ def main():
     p = sp.add_parser("measure"); p.add_argument("track"); p.set_defaults(fn=cmd_measure)
     p = sp.add_parser("library"); p.set_defaults(fn=cmd_library)
     p = sp.add_parser("import-sfx"); p.add_argument("dir"); p.add_argument("--roles", type=int, default=0,
-                   help="give the role to earshot's top N per kind now (provisional; confirm by ear)"); p.set_defaults(fn=cmd_import_sfx)
+                   help="give the role to earshot's top N per kind now (provisional; confirm by ear)")
+    p.add_argument("--lumina", help="your copy of Lumina, to read each clip's recipe (default: \"lumina\" in ~/.motion-studio.json)")
+    p.set_defaults(fn=cmd_import_sfx)
     p = sp.add_parser("role"); p.add_argument("id"); p.add_argument("kind", nargs="?"); p.add_argument("--clear", action="store_true")
     p.set_defaults(fn=cmd_role)
     p = sp.add_parser("audition"); p.add_argument("kinds", nargs="*"); p.add_argument("--out"); p.set_defaults(fn=cmd_audition)
