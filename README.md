@@ -89,6 +89,8 @@ Version 1.1 (long-form) took ideas, not code, from repos shared on X in October 
 
 Sprite stacks (November 2026) is adapted from Daniel White's [danielwh2/sprite-stacking](https://github.com/danielwh2/sprite-stacking) (MIT, [@dwhitedesign](https://x.com/dwhitedesign/status/2124594744693338273)): four orthographic views carved into a layer strip, and the rendering rules (true-centre rotation, one outline, round once, grow layers in). `stack.py` and `stack.js` were rewritten for this engine; a few parts of `stack.py` follow the original closely and are used under its MIT license (see `scripts/LICENSE-sprite-stacking.txt`).
 
+The papercraft look (December 2026) draws its cards, paper light and lens with the Papercraft library, MIT, Copyright (c) 2026 Shikhar, vendored unedited at a pinned commit with its own copy of three.js (MIT); see `scripts/papercraft/SOURCE.md` for the commit, hashes and both licences. The people, props, sets and walk are this repo's.
+
 Left out on purpose: generated or synthesized music and sound (breaks the licensed-recording rule), paid avatar and voice APIs, and Open Edit (its installer adds an auto-updating session hook; X attached a warning note).
 
 ## License

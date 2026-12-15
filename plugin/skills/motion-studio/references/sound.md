@@ -7,6 +7,7 @@ Recorded or licensed audio only: never default to synthesized beeps or procedura
 - **Mixkit music** (Free License): social posts, YouTube, ads; not TV/radio broadcast, CDs/DVDs, games or music-only remixes. Editing a track under a film is fine. YouTube Content ID claims: forward to team@mixkit.co.
 - **Mixkit SFX** (Free License): any video use, no attribution.
 - **Kenney packs**: CC0.
+- **Lumina** (game-audio library, "Lumina Open Game Audio License 1.0" over CC0 recordings): paid videos are fine, no credit line. Passing the sounds on as a set is not, and this repo is public, so no Lumina sound or recipe is ever committed. Rules in "Lumina" below.
 - Downloads: `studio.py fetch` uses plain HTTP with a browser User-Agent. Chrome's ad blocker blocks assets.mixkit.co, so don't try to fetch through the browser. Pexels refuses non-browser downloads.
 
 ## Choosing the track
@@ -48,6 +49,16 @@ Clips found elsewhere (Openverse, Freesound, a pack) come in as a staged folder:
 Every clip mix plays is written to `out/sounds_used.json`. `longform.py credits <film>` turns it into `out/credits.txt`, the attribution lines for every CC BY clip, for the video description. It stops on a used clip with no licence. CC0, Mixkit and Kenney need no line.
 
 A clip with `"role": "whoosh"` plays at each chapter start by default (`--whoosh <id|file>` picks another, `--no-whoosh` turns it off). `pop` clips are catalogued but nothing in the timeline places them yet.
+
+## Lumina, the second sound source
+
+Approved by the owner on 2026-12-15, beside the existing library, never instead of it. For each sound, listen to the best library clip and the best Lumina clip against the picture and keep the better match; a Lumina clip gets no preference for being new.
+
+1. **Recordings only.** Use a recipe only when it plays a credited CC0 recording and nothing a computer made. Many recipes add drawn layers (noise, tones, "contact" and "brush" hits), and those are the code-drawn sounds the owner ruled out.
+2. **Stage and import.** Render the clip from your own copy of Lumina into a staged folder (above), with `"source": "lumina-sfx"`, `"recipe": "<id>"`, the version in `upstream`, and the licence. Then `studio.py import-sfx <dir> --lumina <your copy>` (or set `"lumina"` in `~/.motion-studio.json`). It reads each recipe and records in `catalog.json`, per clip, the recipe, what its layers are, and every recording's title, author, link and licence.
+3. **Heed the warning.** A clip is `recorded`, `computer-made` or `unclassified`. The last two are imported with a `WARN`, get no role from `--roles`, and don't go in a film. `unclassified` means the check couldn't tell (an unknown helper, no copy of Lumina to read, a recording not credited as CC0), so it is a no until someone reads the recipe.
+
+The check (`lumina.py`) reads the recipe's text against a short list of helpers read in v1.5.0, and calls everything else unclassified. Trade-offs: it turns away some good clips, and a later Lumina version could change a helper under the same name, so re-read the listed helpers when the version moves.
 
 ## The bed under the voice
 
