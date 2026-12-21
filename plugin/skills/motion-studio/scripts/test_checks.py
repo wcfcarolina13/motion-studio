@@ -3914,7 +3914,7 @@ class GlyphOverlap(unittest.TestCase):
 
 class AlignRevoice(unittest.TestCase):
     def test_new_audio_same_text_is_aligned_again(self):
-        # theoardley thread, 2026-12-04: a re-voice at another speed kept 26.6 s word times on a 20.6 s clip
+        # review thread, 2026-12-04: a re-voice at another speed kept 26.6 s word times on a 20.6 s clip
         import argparse, json, longform, align
         with tempfile.TemporaryDirectory() as d:
             film = Path(d); (film / "narration").mkdir()

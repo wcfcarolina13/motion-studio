@@ -158,7 +158,7 @@ const fit = (px, size, k = 0.55) => Math.max(6, Math.floor(px / (size * k)));   
 
 // ── layers ───────────────────────────────────────────────
 const bgG = K.group("bg");
-// drifting dots: a faint step from the ground toward the ink, so they read as texture on a light ground too (a fixed #2a2a28 read as dirt on #F6F4EF, aaic-kit-walkthrough 2026-11-25; on the dark house ground this gives about the same colour)
+// drifting dots: a faint step from the ground toward the ink, so they read as texture on a light ground too (a fixed #2a2a28 read as dirt on #F6F4EF, kit-walkthrough 2026-11-25; on the dark house ground this gives about the same colour)
 const DOT = (() => { const h = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), b = h(C.BG), k = h(C.INK);
   return /^#[0-9a-f]{6}$/i.test(C.BG) && /^#[0-9a-f]{6}$/i.test(C.INK) ? "rgb(" + b.map((v, i) => Math.round(v + (k[i] - v) * 0.12)).join(",") + ")" : "#2a2a28"; })();
 const dots = [];
