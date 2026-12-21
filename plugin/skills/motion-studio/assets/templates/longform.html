@@ -491,7 +491,7 @@ B.sms = (s, g) => {
   // the phone is drawn at a phone's proportions, so its message is small; once the message lands the camera pushes in until
   // the message reads at READ, keeping the sender line in frame, then holds still (a held zoom does not shimmer)
   const MS = 30, ML = 40;
-  const who = K.text(d.sender || "+1 (555) 010-0199", { ...AUX, "font-family": SANS, "font-size": 24, fill: CD.text, "text-anchor": "middle" }, g);
+  const who = K.text(d.sender || "+1 555-0199", { ...AUX, "font-family": SANS, "font-size": 24, fill: CD.text, "text-anchor": "middle" }, g);
   const whoSub = K.text(d.senderNote || "Text Message", { ...AUX, "font-family": SANS, "font-size": 18, fill: CD.sub, "text-anchor": "middle" }, g);
   const lines = wrapWords(d.text, fit(pw - 110 - 48, MS));
   const bub = K.el("rect", { fill: CD.bubble }, g);
@@ -1181,7 +1181,7 @@ B.stage = (s, g) => {
         if (b.emote) { emote = b.emote; emoT = b.T; }
         if (b.glow) glow = Math.max(glow, Math.exp(-(t - b.T) * 0.6));
         if (b.notify) { note = b.notify; noteT = b.T; noteFrom = b.from || "MESSAGES · now"; }
-        if (b.sms) { msg = b.sms; msgT = b.T; msgWho = b.sender || "+1 (555) 010-0199"; msgSub = b.senderNote || "Text Message"; }
+        if (b.sms) { msg = b.sms; msgT = b.T; msgWho = b.sender || "+1 555-0199"; msgSub = b.senderNote || "Text Message"; }
       });
       // the held pose, before breathing, sway and walk are added. Bubbles and cards hang from the plain move's head (no lean
       // back, no overshoot, no hold), so their text moves no more than it did before anticipation
