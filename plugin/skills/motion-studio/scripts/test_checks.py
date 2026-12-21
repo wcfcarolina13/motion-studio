@@ -412,6 +412,7 @@ class RenderWhatChanged(unittest.TestCase):
         self.assertEqual(longform._code_shape(a), longform._code_shape("def f(x):\n    return x + 1\n"))
         self.assertNotEqual(longform._code_shape(a), longform._code_shape("def f(x):\n    return x + 2\n"))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_render_redoes_only_what_changed(self):
         import argparse, copy, longform
@@ -505,6 +506,7 @@ class CutawayAndCallouts(unittest.TestCase):
         self.assertEqual([(round(a, 2), round(b, 2)) for a, b in longform.callout_hits(segs)], [(733.48, 734.68)])
         self.assertTrue(any(a <= 22005 / 30 <= b for a, b in longform.callout_hits(segs)))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_cutaway_drifts_like_a_stat(self):
         # Survive Year 1 an02, 2026-11-29: a cutaway held still and failed final's motion check; "camera" did nothing
@@ -578,6 +580,7 @@ class AiTells(unittest.TestCase):
             youtube.tell_check(a, "Plain words.", "en")                         # clean: passes
             youtube.tell_check(argparse.Namespace(title="Libros, publicados por Jobber", allow_tell=None, localizations=None), "", "es")
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_check_reads_what_the_page_shows(self):
         import longform
@@ -624,6 +627,7 @@ class RunwayHud(unittest.TestCase):
         self.assertEqual(pace.events(worded(self.SEGS[4])), [20, 20.3, 21, 22, 23, 24.5])
         self.assertIn(13, pace.events(worded(self.SEGS[2])))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_stat_card_bar_and_tracker(self):
         import longform, render
@@ -661,6 +665,7 @@ class RunwayHud(unittest.TestCase):
         self.assertIn('row "First month ahead" (May) has no "src"', warns)                # real figures only
         self.assertNotIn('"Cash"', warns)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_open_value_on_a_verdict_warns(self):
         import longform, render
@@ -679,6 +684,7 @@ class RunwayHud(unittest.TestCase):
 
 
 class ChartLeadIn(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_chart_slides_in_while_it_waits_for_its_first_line(self):
         # Survive Year 1 v38b, 2026-11-29: an empty chart held 3.8 s before its first line and failed final's motion check
@@ -1070,6 +1076,7 @@ class Set3D(unittest.TestCase):
             shutil.copy(longform.TEMPLATE, film / "film.html")
             self.assertEqual(longform.engine_drift(film, [panel])[0], [])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_text_keeps_its_outlines(self):
         import json, longform, render
@@ -1085,6 +1092,7 @@ class Set3D(unittest.TestCase):
                 modes = f.page.evaluate("[...document.querySelectorAll('#svg text')].map(e => getComputedStyle(e).textRendering)")
         self.assertTrue(modes); self.assertEqual(set(modes), {"geometricprecision"})
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_renders_and_moves(self):
         import json, longform, render
@@ -1183,6 +1191,7 @@ class Set3D(unittest.TestCase):
             longform.cmd_short(SimpleNamespace(film=str(film), dest=str(short), first="s1", last="s1", title=None))
             self.assertTrue((short / "props" / "crate.glb").is_file())
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_renders_glb_prop_in_chrome(self):
         import io, json, longform, render
@@ -1253,6 +1262,7 @@ class Flipbook(unittest.TestCase):
         self.assertEqual(longform.panel_images({"image": "a.png"}), ["a.png"])
         self.assertEqual(longform.panel_images({}), [])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_page_flips_on_schedule(self):
         import io, json, longform, render
@@ -1502,6 +1512,7 @@ class CodexEdit(unittest.TestCase):
             self.assertIn("b2\tsnapped 1671x940 to its base frame's 1672x940", Path(d, "out", "review.tsv").read_text())
 
 class PanelFx(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_effects_draw_and_never_flash(self):
         import io, json, longform, render
@@ -1575,6 +1586,7 @@ class ReviewNotes1126(unittest.TestCase):
         strong = {"id": "a", "type": "panel", "data": {"camera": {"from": {"x": 0.3, "y": 0.4, "z": 1.32}, "to": {"x": 0.3, "y": 0.4, "z": 1.75}}}}
         self.assertEqual(longform.strong_pushes([strong, {"id": "b", "type": "panel", "data": {"camera": "slow-push"}}]), [("a", 1.75)])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_caption_card_under_tag_and_source_plate(self):
         import longform, render
@@ -1868,6 +1880,7 @@ Image.new("RGB", (1536, 1024), (120, 110, 100)).save("image.png")
 
 
 class HudDelta(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_change_chip_pops_holds_fades_and_can_be_hidden(self):
         import io, longform, render, readcheck
@@ -1908,6 +1921,7 @@ class HudDelta(unittest.TestCase):
 
 
 class PanelScreen(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_text_maps_into_the_screen_types_on_cue_and_reads(self):
         import io, longform, render, readcheck
@@ -1979,6 +1993,7 @@ class PanelCallouts(unittest.TestCase):
         sh[3]["shown"] = True
         self.assertEqual([x["kind"] for x in longform.one_figure(sh)], ["source", "note"])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_cards_go_in_quiet_room_ride_the_camera_and_read(self):
         import io, longform, render, readcheck, deadspace
@@ -2051,6 +2066,7 @@ class PanelCallouts(unittest.TestCase):
 
 
 class ChartMarksAndHold(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_marks_pop_when_drawn_past_and_a_drawn_chart_holds_without_a_blink(self):
         import io, longform, render, readcheck
@@ -2102,6 +2118,7 @@ class ChartMarksAndHold(unittest.TestCase):
 
 
 class ChartScene(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_lines_draw_on_cue_labels_fit_and_no_flash(self):
         import io, longform, render
@@ -2155,6 +2172,7 @@ class StatScene(unittest.TestCase):
         self.assertTrue(28 <= ticks[0] <= 31 and ticks[-1] <= 30 + 2.0 * 30 + 1)
         self.assertGreater(ticks[-1] - ticks[-2], 3)   # the eased tail holds, then steps: the steps final allows
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_ticks_match_the_page_and_drift_clears_the_floor(self):
         import json, longform, render
@@ -2182,6 +2200,7 @@ class StatScene(unittest.TestCase):
                     self.assertEqual(changed, {k for k in longform.stat_ticks([self.SEG]) if 21 <= k < 100})
 
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_long_hold_keeps_its_speed_and_stays_clear_of_the_hud(self):
         # an 18 s stat with drift on measured 0.03-0.17 (its speed fell with the hold: travel was capped at 12% of the
@@ -2249,6 +2268,7 @@ class PaletteAndFades(unittest.TestCase):
         self.assertEqual(longform.palette_warnings({}), [])                   # the house colours pass
         self.assertEqual(longform.palette_warnings({"BG": "url(#paper)"}), [])  # not a plain colour: not judged
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_sampler_skips_fade_frames(self):
         import json, longform
@@ -2310,6 +2330,7 @@ class IntroRules(unittest.TestCase):
         self.assertEqual(longform.intro_span(segs[:1], [{"title": "Cold open", "t0": 0, "t1": 30}])[:2], (0, 30))
         self.assertIsNone(longform.intro_span(segs[:1], [{"title": "All of it", "t0": 0, "t1": 30}]))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_length_and_mute_test(self):
         import longform
@@ -2402,6 +2423,7 @@ class CounterHero(unittest.TestCase):
                 self.assertFalse(f.errors)
             return out, bad, bool((a != b).any())
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hero(self):
         out, bad, differs = self.where(self.SEGS)
@@ -2419,6 +2441,7 @@ class CounterHero(unittest.TestCase):
         (x, y, w), = out[4.5]
         self.assertTrue(x > 1500 and y < 200, out[4.5])  # "hero": false keeps it in the corner
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hero_and_card_read_as_one(self):
         # federal v3, 2026-12-05: "$7,800" read as a new figure when the hero landed in the card, 0.1 s short of 3 s before
@@ -2439,6 +2462,7 @@ class CounterHero(unittest.TestCase):
         self.assertLess(fig[0]["t"], 4.5)                       # from the hero's settle, not the landing (about 5.7 s)
         self.assertGreaterEqual(fig[0]["hold"], 3.0)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hero_clears_callouts_and_signs(self):
         """v31a: a hero landed on a callout and check's overlap test never sampled it. v39a: counting from −$25,000 up to
@@ -2498,6 +2522,7 @@ class BlankProps(unittest.TestCase):
         one = {"id": "q", "data": {"screen": {"quad": [], "lines": ["A"]}}}
         self.assertEqual([p for p, _, _ in pace.sites(one)], [("screen", "lines", 0)])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_two_screens_in_a_house_face(self):
         import io, json, longform, mapart, render
@@ -2532,6 +2557,7 @@ class BlankProps(unittest.TestCase):
                 self.assertFalse(f.errors)
 
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_screen_pre_blur_and_line_ink(self):
         # Survive Year 1 review, 2026-11-28: a prop's writing sits blurred before its word, then sharpens; per-line ink
@@ -2568,6 +2594,7 @@ class BlankProps(unittest.TestCase):
             with render.Film(film) as f:
                 self.assertIn('"pre" is "blur" or false', " ".join(f.page.evaluate("window.STUDIO.warnings || []")))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_screen_line_size_and_count(self):
         # Survive Year 1 notes, 2026-11-28: a big figure over a small caption on one cheque; a total that ticks up
@@ -2609,6 +2636,7 @@ class BlankProps(unittest.TestCase):
                 w = " ".join(f.page.evaluate("window.STUDIO.warnings || []"))
                 self.assertIn("counts for 1.2 s", w); self.assertIn('"in sales" has "count" but no number', w)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_screen_weight(self):
         # note #63, 2026-11-28: one-weight Special Elite made bolder with a stroke in its own ink
@@ -2678,6 +2706,7 @@ class BlankProps(unittest.TestCase):
         seg["data"]["screen"][0]["frame"] = [1, 7]
         self.assertIn("or a list of them", longform.screen_spans(seg, [])[0])
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_frame_screen_camera_and_whip_in_the_page(self):
         import json, longform, render
@@ -2810,6 +2839,7 @@ class PopDiag(unittest.TestCase):
 class VideoFrames(unittest.TestCase):
     """Frames for the encoder come as JPEG q100 (6x faster than Chromium's PNG); stills and checks stay PNG."""
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_formats(self):
         import io, json, longform, render
@@ -2836,6 +2866,7 @@ class CollageStyle(unittest.TestCase):
     """"style": "collage": tags slap on their word on twos, ink and paint draw on stills, the HUD, source and chart take the
     map's paper and fonts, and every frame is a pure function of t (owner, 2026-11-27: "utilize them over the stills too")."""
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_collage(self):
         import io, longform, mapart, render
@@ -2895,6 +2926,7 @@ class NapkinMath(unittest.TestCase):
     """Napkin math (owner's pick, 2026-11-27): a price tag tied to its object, a tally that adds a line per cost on its
     word, a cash card that ticks by each "cash" item, and a total that sums the lines."""
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_napkin(self):
         import io, longform, mapart, render
@@ -3249,6 +3281,7 @@ class SoundMatchesCut(unittest.TestCase):
             os.utime(film / "timeline.js", (time.time() - 5, time.time() - 5))
             self.assertIn("is 1.5 s and the cut is 3.0 s", longform.stale_mix(film))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_check_listens_end_to_end(self):
         # 2026-11-28: check crashed at the listen step (a later local named `listen` shadowed the function); only the
@@ -3328,6 +3361,7 @@ class CelFinish(unittest.TestCase):
         with self.assertRaises(ValueError):
             finish.apply("sepia", rgb, 0)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_frames_finish_under_captions(self):
         import io, longform, render
@@ -3379,6 +3413,7 @@ class CelFinish(unittest.TestCase):
 
 class ChunkCaptions(unittest.TestCase):
     """Shorts captions in chunks of 1 to 3 words (cel style test, 2026-11-28)."""
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_chunks(self):
         import longform, render
@@ -3420,6 +3455,7 @@ class SpokenNumbers(unittest.TestCase):
         self.assertTrue(n.matches(4.3e6, n.on_screen(["$4.3M"])))
         self.assertFalse(n.matches(4800, n.on_screen(["$4,860"])))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_check(self):
         import json, longform
@@ -3477,6 +3513,7 @@ class SpokenNumbers(unittest.TestCase):
 
 class SameStillRun(unittest.TestCase):
     """Adjacent panels on one still are one camera move, not a cut back to the same picture (owner's note, 2026-11-27)."""
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_one_move(self):
         import json, longform, render
@@ -3508,6 +3545,7 @@ class SameStillRun(unittest.TestCase):
 class FlipbookRun(unittest.TestCase):
     """Federal v3, 2026-12-05: a continue-join panel on a flipbook's last still started from its own default framing
     instead of carrying the flipbook's move, so the picture jumped at the cut."""
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_carries_on(self):
         import json, longform, render
@@ -3578,6 +3616,7 @@ class BoardStates(unittest.TestCase):
             longform.assign_boards(film, [fb])
             self.assertTrue(fb["data"]["one_board"])                       # a flipbook of states is one board
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_camera_and_lettering_carry(self):
         import json, longform, render
@@ -3617,6 +3656,7 @@ class SameBoardCameras(unittest.TestCase):
         (film / "timeline.js").write_text("window.TIMELINE = " + json.dumps({"duration": 8, "segments": segs, "panel_ease": "linear"}) + ";\n")
         return film
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_own_cameras_carry_on(self):
         import render
@@ -3638,6 +3678,7 @@ class SameBoardCameras(unittest.TestCase):
         self.assertAlmostEqual(z[("c", 6.999)], z[("c", 7.0)], places=3)
         self.assertAlmostEqual(z[("c", 8.0)], 1.2, places=3)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_next_panel_takes_the_framing_on_screen(self):
         # federal v3 after #239: s009's last frame (same file, own camera) started from the framing at its flip; s010
@@ -3661,6 +3702,7 @@ class SameBoardCameras(unittest.TestCase):
         self.assertAlmostEqual(q[("b", 6.0)][0], 1.18, places=3)            # to the frame camera's own "to" at the run's end
         self.assertAlmostEqual(q[("c", 7.0)][0], 2.0, places=3)             # "board": false on a frame: its own "from"
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_lettering_holds_at_a_state_flip(self):
         import render
@@ -3701,6 +3743,7 @@ class CarriedLettering(unittest.TestCase):
                 self.assertFalse(f.errors)
         return got
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_kept_not_retyped(self):
         self.assertEqual(self.shown(None), [1])                       # already up: it stays up through the cut
@@ -3709,6 +3752,7 @@ class CarriedLettering(unittest.TestCase):
 
 class PanelEase(unittest.TestCase):
     """Lawn care final, 2026-12-04: the in-out ease opened 8 shots from a standstill, under final's motion floor."""
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_linear_opens_moving(self):
         import json, longform, render
@@ -3767,6 +3811,7 @@ class TSheetAndHudOverlap(unittest.TestCase):
         self.assertIn("made **$4,860**. |", one)
         self.assertIn("1 shot(s) that say money and show none", one)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_hud_over_chart_text_is_caught(self):
         # the HUD cards sit over every scene; the overlap check must see them covering a chart's own text (note #96)
@@ -3788,6 +3833,7 @@ class TSheetAndHudOverlap(unittest.TestCase):
 
 
 class GlyphOverlap(unittest.TestCase):
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_label_tight_above_a_tall_figure_passes(self):
         # lawn care r8, 2026-12-04: "CASH" set tight above its value flagged on the value's empty ascent (9 false flags)
@@ -3809,6 +3855,7 @@ class GlyphOverlap(unittest.TestCase):
         self.assertFalse([h for h in hits if h[1] in ("CASH", "11,250")], hits)        # box overlap, a gap between the letters
         self.assertIn(("a", "WORDS", 'covered by text "CLASH"'), hits)                 # letters on letters still fail
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_tracker_label_over_its_count_passes(self):
         # federal film, 2026-12-04: the tracker card is turned -0.8 degrees, so its texts fell back to their boxes and
@@ -3826,6 +3873,7 @@ class GlyphOverlap(unittest.TestCase):
             hits = longform.overlaps(film, segs, 0.25)
         self.assertFalse([h for h in hits if h[1] in ("WINS", "0", "1", "/ 7")], hits)
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_turned_card_keeps_its_ink_band(self):
         # the same label-over-figure layout on a card turned -0.8 degrees (the tracker's tilt) passes too
@@ -3866,7 +3914,7 @@ class GlyphOverlap(unittest.TestCase):
 
 class AlignRevoice(unittest.TestCase):
     def test_new_audio_same_text_is_aligned_again(self):
-        # theoardley thread, 2026-12-04: a re-voice at another speed kept 26.6 s word times on a 20.6 s clip
+        # review thread, 2026-12-04: a re-voice at another speed kept 26.6 s word times on a 20.6 s clip
         import argparse, json, longform, align
         with tempfile.TemporaryDirectory() as d:
             film = Path(d); (film / "narration").mkdir()
@@ -3928,6 +3976,7 @@ class ClipPanel(unittest.TestCase):
         self.assertFalse(any("c_s1" in x for x in p))
         self.assertTrue(any("b.png: 1 take" in x for x in p))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_clip_fit_lands_the_last_frame_on_the_cut(self):
         # Survive Year 1, 2026-11-27: slow a short clip to fill its beat (floor 0.45x), play a long clip's end at 0.75x;
@@ -3959,6 +4008,8 @@ class ClipPanel(unittest.TestCase):
             dd, probs = fit(4.0, fx=[{"type": "rain", "over_clip": True}])
             self.assertEqual(probs, [])
 
+    #
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_every_frame_shows_its_clip_frame(self):
         import io, json, longform, render
         from PIL import Image
@@ -4059,6 +4110,7 @@ class ReviewDashboard(unittest.TestCase):
             shutil.copy(longform.HERE / f, film / f)
         return film
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_takes_view_filters_sort_new_posters_and_ack(self):
         import json, threading, time as tm, urllib.request, preview
@@ -4144,6 +4196,7 @@ class ReviewDashboard(unittest.TestCase):
             review_state.save_picks(film, {"m1c": 7})                    # a change after his lock shows
             self.assertTrue(review_state.sections(film)[0].get("stale"))
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_note_marker_click_goes_there_and_opens_it(self):
         # owner, 2026-11-28: "clicking on tagged moments in the timeline should take you to that point in the timeline
@@ -4181,6 +4234,7 @@ class ReviewDashboard(unittest.TestCase):
                 b.close()
             srv.shutdown()
 
+    #
     @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_dashboard_clicks_and_lan_key(self):
         import json, threading, urllib.request, urllib.error, preview

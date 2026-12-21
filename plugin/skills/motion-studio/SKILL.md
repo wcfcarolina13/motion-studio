@@ -71,6 +71,8 @@ When the film is narrated and longer than about a minute, use `scripts/longform.
 
 For the 2.5D look (code-drawn paper cutouts acting in a toon-lit 3D set, a camera cutting on the words), a `set3d` segment builds the set from primitives and shoots it in the page; design sheet first, contact sheet before render. → `references/set3d.md`
 
+For openers, places and story scenes there is a second paper look: a `papercraft` segment stands printed-card people, houses and props on a paper ground under a macro lens, with pop-ups, walks, pointing and text timed to the words. Scenes led by characters stay in `set3d`. → `references/papercraft.md`
+
 For a story told on a map (a war, a voyage, a trade route), a `map` segment flies a camera across an engraved paper map with collage pieces pinned to places: `scripts/mapart.py` builds the map and the cut-outs, `scripts/mapscene.js` draws it. → `references/maps.md`
 
 For the old hand-inked cartoon look (vertical Shorts or long-form), `references/styles/cel.md` is the style bible: the prompt block, cast and acting rules, sharp frames by default (the `"finish": "cel"` print pass only on request), `"chunk"` captions, and blank props the engine letters. `references/styles/README.md` lists every built style and the ones studied but not built yet.
