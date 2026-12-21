@@ -4008,6 +4008,8 @@ class ClipPanel(unittest.TestCase):
             dd, probs = fit(4.0, fx=[{"type": "rain", "over_clip": True}])
             self.assertEqual(probs, [])
 
+    #
+    @unittest.skipUnless(os.environ.get("MS_CHROMIUM"), "needs a browser (MS_CHROMIUM)")
     def test_every_frame_shows_its_clip_frame(self):
         import io, json, longform, render
         from PIL import Image
